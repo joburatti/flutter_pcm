@@ -4,8 +4,8 @@
 //
 // Run with: flutter test integration_test/windows_playback_test.dart -d windows
 //
-// Device failure (unplugging the endpoint) is not covered; see CLAUDE.md for
-// checking it by hand.
+// To check device failure, it stops the Windows Audio service for a moment
+// (which needs admin rights), interrupting any other audio.
 
 import 'dart:io';
 
@@ -16,12 +16,13 @@ import 'package:flutter_pcm/flutter_pcm.dart';
 
 import 'common.dart';
 
-/// Prints the master volume of the given process' audio session on the
-/// default render endpoint, after setting it if a volume is given, and then
-/// the session's state (0 inactive, 1 active). Setting the volume this way is
-/// what the Volume Mixer does.
-const _sessionVolumeScript = r'''
-param([int]$ProcessId, [string]$Volume)
+/// With `session`, prints the master volume of the given process' audio
+/// session on the default render endpoint, after setting it if a volume is
+/// given, and then the session's state (0 inactive, 1 active). Setting the
+/// volume this way is what the Volume Mixer does. With `endpoint`, prints 1 if
+/// there is a default render endpoint and 0 if not.
+const _audioScript = r'''
+param([string]$Command, [int]$ProcessId, [string]$Volume)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
@@ -86,13 +87,25 @@ interface ISimpleAudioVolume {
   int GetMasterVolume(out float level);
 }
 
-public static class SessionVolume {
-  public static string Run(int processId, string volume) {
+public static class Audio {
+  // Null if there is none, also while the audio service is starting
+  static IMMDevice DefaultEndpoint() {
     var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
     IMMDevice device;
-    Marshal.ThrowExceptionForHR(
-        enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */,
-                                           out device));
+    var hr = enumerator.GetDefaultAudioEndpoint(0 /* eRender */,
+                                                1 /* eMultimedia */, out device);
+    return hr < 0 ? null : device;
+  }
+
+  public static string HasEndpoint() {
+    return DefaultEndpoint() != null ? "1" : "0";
+  }
+
+  public static string Session(int processId, string volume) {
+    var device = DefaultEndpoint();
+    if (device == null) {
+      throw new Exception("No default render endpoint");
+    }
     var iid = typeof(IAudioSessionManager2).GUID;
     object manager;
     Marshal.ThrowExceptionForHR(
@@ -126,27 +139,41 @@ public static class SessionVolume {
   }
 }
 "@
-[SessionVolume]::Run($ProcessId, $Volume)
+switch ($Command) {
+  'session' { [Audio]::Session($ProcessId, $Volume) }
+  'endpoint' { [Audio]::HasEndpoint() }
+}
 ''';
 
-/// Our session's volume and whether it is active, as the Volume Mixer sees
-/// them, after setting the volume from the outside if [set] is given.
-Future<({double volume, bool active})> session([double? set]) async {
-  final script = File(
-    '${Directory.systemTemp.path}\\flutter_pcm_session_volume.ps1',
-  );
-  await script.writeAsString(_sessionVolumeScript);
+/// Runs PowerShell [arguments] and returns what it printed. A command passed
+/// with `-Command` should set `$ErrorActionPreference = 'Stop'`, or a failing
+/// cmdlet still exits with 0.
+Future<String> powershell(List<String> arguments) async {
   final res = await Process.run('powershell', [
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
-    '-File',
-    script.path,
-    '$pid',
-    if (set != null) '$set',
+    ...arguments,
   ]);
   expect(res.exitCode, 0, reason: '${res.stdout}${res.stderr}');
-  final [volume, state] = (res.stdout as String).trim().split(' ');
+  return (res.stdout as String).trim();
+}
+
+/// Runs [_audioScript] with [arguments]
+Future<String> audioScript(List<String> arguments) async {
+  final script = File('${Directory.systemTemp.path}\\flutter_pcm_audio.ps1');
+  await script.writeAsString(_audioScript);
+  return powershell(['-File', script.path, ...arguments]);
+}
+
+/// Our session's volume and whether it is active, as the Volume Mixer sees
+/// them, after setting the volume from the outside if [set] is given.
+Future<({double volume, bool active})> session([double? set]) async {
+  final [volume, state] = (await audioScript([
+    'session',
+    '$pid',
+    if (set != null) '$set',
+  ])).split(' ');
   return (volume: double.parse(volume), active: state == '1');
 }
 
@@ -155,12 +182,32 @@ Future<double> sessionVolume([double? set]) async =>
 
 Future<bool> sessionActive() async => (await session()).active;
 
+/// Whether there is a default render endpoint
+Future<bool> hasDefaultEndpoint() async =>
+    await audioScript(['endpoint', '0']) == '1';
+
+/// Starts or stops the Windows Audio service. Stopping it fails every stream,
+/// like removing the device does. (Disabling the device doesn't work on the
+/// CI runner: VB-CABLE refuses Disable-PnpDevice, and its endpoint stays
+/// enabled after pnputil /disable-device.)
+Future<void> setAudioServiceRunning(bool running) async {
+  final cmdlet = running ? 'Start-Service' : 'Stop-Service -Force';
+  await powershell([
+    '-Command',
+    "\$ErrorActionPreference = 'Stop'; $cmdlet Audiosrv",
+  ]);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('playback, pause and volume', (WidgetTester tester) async {
+  testWidgets('playback, pause, volume and audio service restart', (
+    WidgetTester tester,
+  ) async {
     final playback = Playback();
+    final source = playback.source;
     final externalVolumes = playback.externalVolumes;
+    final playingChanges = playback.playingChanges;
 
     await playback.setup();
 
@@ -192,6 +239,48 @@ void main() {
     expect(await sessionActive(), isTrue);
 
     await playback.expectOddRepliesHandled();
+
+    // Stopping the audio service fails the stream, which pauses playback and
+    // reports it
+    await setAudioServiceRunning(false);
+    try {
+      await Future.delayed(const Duration(milliseconds: 500));
+      expect(playingChanges, [false]);
+      final failedFrames = source.framesRequested;
+      await Future.delayed(const Duration(milliseconds: 500));
+      expect(source.framesRequested, failedFrames);
+
+      // Playing while the service is stopped is refused and reported
+      await FlutterPcm.setPlaying(true);
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(playingChanges, [false, false]);
+      expect(source.framesRequested, failedFrames);
+
+      // A volume set meanwhile is kept
+      await FlutterPcm.setVolume(0.6);
+      expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));
+    } finally {
+      await setAudioServiceRunning(true);
+    }
+
+    // Wait for the endpoint to come back
+    for (var i = 0; i < 50 && !await hasDefaultEndpoint(); i++) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    expect(await hasDefaultEndpoint(), isTrue);
+
+    // Playing again reopens the device at the rate reported by setup, and
+    // applies the volume set meanwhile, without reporting either back
+    await FlutterPcm.setPlaying(true);
+    await playback.expectNormalRate();
+    expect(playingChanges, [false, false]);
+    expect(await sessionActive(), isTrue);
+    expect(await sessionVolume(), closeTo(0.6, 0.001));
+    expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));
+    await Future.delayed(const Duration(seconds: 1));
+    expect(await sessionVolume(), closeTo(0.6, 0.001));
+    expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));
+    expect(externalVolumes, [closeTo(0.3, 0.001)]);
 
     await FlutterPcm.setPlaying(false);
   });

@@ -378,8 +378,11 @@ SetupResult PcmPlayer::OpenDevice(Device &device) {
 
   device.events.reset(new AudioSessionEvents(
       [this](float v) {
-        volume_ = v;
-        volume_callback_(v);
+        // Windows also notifies without a change, for example when the
+        // audio service stops
+        if (volume_.exchange(v) != v) {
+          volume_callback_(v);
+        }
       },
       [this] {
         const std::lock_guard<std::mutex> lock(mutex_);
