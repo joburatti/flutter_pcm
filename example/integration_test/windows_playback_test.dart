@@ -276,7 +276,11 @@ void main() {
     expect(playingChanges, [false, false]);
     expect(await sessionActive(), isTrue);
     expect(await sessionVolume(), closeTo(0.6, 0.001));
-    expect(externalVolumes.length, 1);
+    expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));
+    await Future.delayed(const Duration(seconds: 1));
+    expect(await sessionVolume(), closeTo(0.6, 0.001));
+    expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));
+    expect(externalVolumes, [closeTo(0.3, 0.001)]);
 
     await FlutterPcm.setPlaying(false);
   });
