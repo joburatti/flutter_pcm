@@ -26,7 +26,6 @@ void main() {
     final playingChanges = playback.playingChanges;
 
     await playback.setup();
-    expect(playback.format.channels, 2);
 
     await playback.play();
     // Volume is a per-track gain; nothing reports it back

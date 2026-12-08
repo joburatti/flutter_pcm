@@ -83,7 +83,8 @@ class Playback {
       volumeCallback: externalVolumes.add,
       playingCallback: playingChanges.add,
     );
-    expect(format.channels, greaterThan(0));
+    // Always stereo, whatever the device's layout
+    expect(format.channels, 2);
     expect(format.frequency, greaterThan(0));
     expect(await FlutterPcm.getVolume(), closeTo(0.8, 0.001));
 
@@ -201,11 +202,9 @@ class Playback {
     await expectNormalRate();
 
     // A trailing partial frame is dropped, so the channels stay aligned. On
-    // Linux, writing it would fail the stream. Mono has no partial frames.
-    if (format.channels > 1) {
-      source.reply = Reply.partialFrame;
-      await expectNormalRate();
-    }
+    // Linux, writing it would fail the stream.
+    source.reply = Reply.partialFrame;
+    await expectNormalRate();
     source.reply = Reply.full;
 
     // Empty replies and a throwing callback play nothing. They are asked

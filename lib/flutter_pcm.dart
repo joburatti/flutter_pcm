@@ -5,8 +5,12 @@ import 'package:flutter/services.dart';
 /// The format that the sample callback must produce: 32-bit float samples
 /// at [frequency] frames per second, with [channels] samples per frame.
 ///
-/// It is the output device's own rate and channel count, so nothing has to
-/// resample.
+/// The rate is the output device's own, so nothing has to resample.
+/// [channels] is currently always 2 (left, then right), whatever the
+/// device's layout. The system maps stereo onto the device: it is mixed down
+/// on a mono device, and on a surround setup often plays only from the front
+/// pair. Use [channels] rather than assuming 2, since other layouts may be
+/// offered later.
 class AudioFormat {
   final int frequency;
   final int channels;

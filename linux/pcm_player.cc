@@ -89,15 +89,16 @@ SetupResult PcmPlayer::SetupLocked() {
     return std::unexpected(connected.error());
   }
 
-  // Use the server's default rate and channels, like the mix format on
-  // Windows, so nothing resamples. The server converts float32 to its own
-  // sample format.
+  // Use the server's default rate, like the mix format on Windows, so nothing
+  // resamples. The server converts float32 stereo to its own sample format
+  // and channels.
   if (!WaitForOperation(
           pa_context_get_server_info(context_, ServerInfoCallback, this))) {
     return ContextError("pa_context_get_server_info");
   }
 
   sample_spec_.format = PA_SAMPLE_FLOAT32NE;
+  sample_spec_.channels = 2;
   if (!pa_sample_spec_valid(&sample_spec_)) {
     return std::unexpected("Server reported an invalid sample spec");
   }
@@ -135,7 +136,9 @@ PcmPlayer::ConnectResult PcmPlayer::ConnectContextLocked() {
 // the stream is created with pa_volume_, so the server doesn't restore its
 // own; otherwise the volume is read from the new sink input.
 PcmPlayer::ConnectResult PcmPlayer::ConnectStreamLocked(bool restore_volume) {
-  stream_ = pa_stream_new(context_, "PCM playback", &sample_spec_, nullptr);
+  pa_channel_map stereo;
+  pa_channel_map_init_stereo(&stereo);
+  stream_ = pa_stream_new(context_, "PCM playback", &sample_spec_, &stereo);
   if (!stream_) {
     return ContextError("pa_stream_new");
   }
