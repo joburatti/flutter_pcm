@@ -1,4 +1,4 @@
-package com.example.flutter_pcm_example
+package io.github.joburatti.flutter_pcm_example
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -86,6 +86,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private companion object {
-        const val HOST_DONE = "com.example.flutter_pcm_example.HOST_DONE"
+        const val HOST_DONE = "io.github.joburatti.flutter_pcm_example.HOST_DONE"
     }
 }

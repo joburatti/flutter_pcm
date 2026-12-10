@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary          = "Native hooks for the example's integration tests"
   s.description      = "Native hooks for the example's integration tests"
   s.homepage         = 'http://none'
-  s.license          = { :type => 'LGPL' }
+  s.license          = { :type => 'LGPL-3.0' }
   s.author           = { 'flutter_pcm' => 'none' }
   s.source           = { :path => '.' }
   s.source_files = 'test_hooks/Sources/test_hooks/**/*.swift'

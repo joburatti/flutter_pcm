@@ -1,4 +1,4 @@
-group = "com.example.flutter_pcm"
+group = "io.github.joburatti.flutter_pcm"
 version = "1.0-SNAPSHOT"
 
 buildscript {
@@ -26,7 +26,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.flutter_pcm"
+    namespace = "io.github.joburatti.flutter_pcm"
 
     compileSdk = 36
 

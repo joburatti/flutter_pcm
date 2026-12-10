@@ -1,10 +1,10 @@
 Pod::Spec.new do |s|
   s.name             = 'flutter_pcm'
   s.version          = '0.0.1'
-  s.summary          = 'PCM Audio Player'
-  s.description      = 'PCM Audio Player'
-  s.homepage         = 'http://none'
-  s.license          = { :type => 'LGPL' }
+  s.summary          = 'Plays raw PCM audio by pull'
+  s.description      = 'Plays raw PCM audio by pull: the output device asks Dart for blocks of float32 stereo samples at its own rate.'
+  s.homepage         = 'https://github.com/joburatti/flutter_pcm'
+  s.license          = { :type => 'LGPL-3.0', :file => '../LICENSE' }
   s.author           = { 'Johan Buratti' => 'johan@johanburatti.se' }
   s.source           = { :path => '.' }
   s.source_files = 'flutter_pcm/Sources/flutter_pcm/**/*.swift'
