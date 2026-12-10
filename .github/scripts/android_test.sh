@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs one integration test file on the emulator (emulator-5554, or
 # $ANDROID_SERIAL). Installing the app sometimes hangs (seen on API 24), so
-# each attempt gets 5 minutes, and the app is uninstalled before the second.
+# each attempt gets 5 minutes. The hung install leaves the package manager
+# stuck (even uninstalling fails), so the emulator reboots before the second.
 #
 # The test asks the host for what the app can't do itself: it logs
 # "<id> <command>" with the tag flutter_pcm_host, and waits for a broadcast
@@ -11,23 +12,31 @@ device=${ANDROID_SERIAL:-emulator-5554}
 adb="adb -s $device"
 package=io.github.joburatti.flutter_pcm_example
 
-$adb root
-for i in $(seq 30); do
-  [ "$($adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break
-  sleep 1
-done
-if [ "$($adb shell id -u | tr -d '\r')" != 0 ]; then
-  echo "adb can't run as root on $device"
-  exit 1
-fi
+# Waits for boot, with adbd running as root
+prepare_device() {
+  $adb wait-for-device
+  for i in $(seq 300); do
+    [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+    sleep 1
+  done
+  $adb root
+  for i in $(seq 30); do
+    [ "$($adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && break
+    sleep 1
+  done
+  if [ "$($adb shell id -u | tr -d '\r')" != 0 ]; then
+    echo "adb can't run as root on $device"
+    exit 1
+  fi
 
-# The package verifier can hold up adb installs on older images
-$adb shell settings put global package_verifier_enable 0
-$adb shell settings put global verifier_verify_adb_installs 0
-for i in $(seq 60); do
-  $adb shell pm path android >/dev/null 2>&1 && break
-  sleep 1
-done
+  # The package verifier can hold up adb installs on older images
+  $adb shell settings put global package_verifier_enable 0
+  $adb shell settings put global verifier_verify_adb_installs 0
+  for i in $(seq 60); do
+    $adb shell pm path android >/dev/null 2>&1 && break
+    sleep 1
+  done
+}
 
 # Runs the requests read from stdin. adb shell gets no stdin, or it would
 # read the requests.
@@ -55,21 +64,43 @@ run_host_requests() {
   done
 }
 
-# Clear the log first, so that requests from an earlier run aren't repeated
-$adb logcat -c
+# Clears the log first, so that requests from an earlier run aren't repeated
+start_host() {
+  $adb logcat -c
+  $adb logcat -v raw -s flutter_pcm_host:I >"$fifo" &
+  logcat_pid=$!
+  run_host_requests <"$fifo" &
+  host_pid=$!
+}
+
+stop_host() {
+  kill $logcat_pid $host_pid 2>/dev/null
+}
+
+boot_id() {
+  $adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r'
+}
+
 fifo=$(mktemp -u)
 mkfifo "$fifo"
-$adb logcat -v raw -s flutter_pcm_host:I >"$fifo" &
-logcat_pid=$!
-run_host_requests <"$fifo" &
-host_pid=$!
-trap 'kill $logcat_pid $host_pid 2>/dev/null; rm -f "$fifo"' EXIT
+trap 'stop_host; rm -f "$fifo"' EXIT
 
+prepare_device
 for attempt in 1 2; do
   if [ "$attempt" -gt 1 ]; then
-    $adb uninstall $package || true
+    stop_host
+    echo "Rebooting $device"
+    # wait-for-device can return before the device goes down
+    old_boot=$(boot_id)
+    $adb reboot
+    for i in $(seq 120); do
+      new_boot=$(boot_id)
+      [ -n "$new_boot" ] && [ "$new_boot" != "$old_boot" ] && break
+      sleep 1
+    done
+    prepare_device
   fi
-  $adb logcat -c
+  start_host
   timeout 300 flutter test -r expanded "$1" -d "$device" && exit 0
   echo "Attempt $attempt at $1 failed. Package manager log:"
   $adb logcat -d | grep -iE 'PackageManager|installd|verif|dex2oat' | tail -40
