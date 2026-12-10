@@ -47,7 +47,8 @@ private:
 
   PcmPlayer pcm_player_;
 
-  // Expires when the plugin is destroyed
+  // Replies hold a weak_ptr to it, since they can arrive after the plugin is
+  // destroyed
   std::shared_ptr<int> alive_ = std::make_shared<int>();
 };
 

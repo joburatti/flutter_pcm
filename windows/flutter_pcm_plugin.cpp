@@ -113,7 +113,6 @@ void FlutterPcmPlugin::CallSampleCallback(uint32_t max_frames) {
       {"getSamples", std::make_unique<FlutterValue>(max_frames),
        std::make_unique<flutter::MethodResultFunctions<>>(
            [deliver](const FlutterValue *result) {
-             // Anything but a Float32List counts as an empty reply
              auto samples =
                  result ? std::get_if<std::vector<float>>(result) : nullptr;
              deliver(samples ? std::make_unique<std::vector<float>>(*samples)

@@ -23,9 +23,9 @@ G_DEFINE_TYPE(FlutterPcmPlugin, flutter_pcm_plugin, g_object_get_type())
 namespace {
 using flutter_pcm::SampleVectorPtr;
 
-// Method channel calls must be made on the GTK main thread, while samples and
-// volume changes are requested from the audio threads. These structs carry an
-// invocation over to the main thread through an idle source.
+// Method channel calls must be made on the GTK main thread, but the player
+// makes them from its own threads. These structs carry a call over through an
+// idle source.
 
 // Holds a ref on the plugin, so the reply can be handed to its player
 struct SampleRequest {
@@ -60,7 +60,6 @@ void sample_response_cb(GObject *object, GAsyncResult *result,
   FlValue *value =
       response ? fl_method_response_get_result(response, &error) : nullptr;
 
-  // Anything but a Float32List counts as an empty reply
   SampleVectorPtr samples;
   if (value && fl_value_get_type(value) == FL_VALUE_TYPE_FLOAT32_LIST) {
     const float *data = fl_value_get_float32_list(value);
@@ -154,7 +153,6 @@ FlMethodResponse *setup(FlutterPcmPlugin *self) {
 }
 } // namespace
 
-// Called when a method call is received from Flutter.
 static void flutter_pcm_plugin_handle_method_call(FlutterPcmPlugin *self,
                                                   FlMethodCall *method_call) {
   g_autoptr(FlMethodResponse) response = nullptr;

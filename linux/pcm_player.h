@@ -29,28 +29,14 @@ struct AudioFormat {
 
 using SetupResult = std::expected<AudioFormat, std::string>;
 
-// Plays PCM through the PulseAudio client API (also served by pipewire-pulse).
-//
-// Threads involved:
+// Threads:
 // - the caller's thread (the GTK main thread) calls Setup/Teardown and the
 //   setters,
 // - the PulseAudio threaded mainloop runs all pa_* callbacks,
-// - audio_thread_ requests samples through sample_callback_ and writes them
-//   to the stream.
+// - audio_thread_ requests samples and writes them to the stream.
 // All PulseAudio state is guarded by the mainloop lock, and
-// pa_threaded_mainloop_wait/signal is the only condition variable.
-//
-// At most one getSamples request is outstanding. The audio thread doesn't
-// block on it: the reply is handed over through OnSamples, and is played
-// however late it comes, also when it arrives while paused. Nothing is
-// written between the request and its reply, so the reply always fits the
-// space that was free when it was requested.
-//
-// If the stream fails (e.g. the server restarted), the audio thread drops the
-// context and stream, pauses playback and reports the pause through
-// playing_callback_. It then waits, and on the next set_play_state(kPlaying)
-// reconnects with the sample spec reported by Setup, since Dart keeps
-// producing that format. If that fails, playback pauses again the same way.
+// pa_threaded_mainloop_wait/signal is the only condition variable: whatever
+// changes something the audio thread waits on must signal.
 class PcmPlayer {
 public:
   enum PlayState { kPaused, kPlaying, kExiting };
@@ -102,6 +88,7 @@ private:
   pa_threaded_mainloop *mainloop_ = nullptr;
   pa_context *context_ = nullptr;
   pa_stream *stream_ = nullptr;
+  // Kept when reconnecting after a failure, since Dart keeps producing it
   pa_sample_spec sample_spec_ = {};
   size_t min_request_bytes_ = 0;
 
@@ -109,9 +96,8 @@ private:
   std::thread audio_thread_;
 
   std::atomic<PlayState> play_state_;
-  // A linear gain from 0 to 1
   std::atomic<float> volume_;
-  // Caller's thread only. Whether set_volume was called before Setup.
+  // Caller's thread only. Set by set_volume before Setup.
   bool volume_set_ = false;
 
   // Guarded by the mainloop lock

@@ -8,26 +8,12 @@ typealias SampleCallback = (
 ) -> Void
 typealias PlayingCallback = (_ playing: Bool) -> Void
 
-// Plays PCM through an output AUAudioUnit (DefaultOutput on macOS, RemoteIO
-// on iOS).
-//
-// The format is float32 interleaved stereo at the hardware's sample rate.
-// The audio unit converts it to whatever the device wants.
-//
 // The render callback runs on a real-time thread and asks for a few hundred
-// frames at a time, too often and too urgently to call Dart each time. It
-// plays from a SampleQueue, a double buffer: when it swaps buffers, it wakes
-// the main thread through a dispatch source, and the main thread asks Dart to
-// fill the free one. At most one getSamples request is outstanding. A late
-// reply is still played; until then the render callback plays silence.
+// frames at a time, too often and too urgently to call Dart each time. So it
+// plays from a SampleQueue, and when it swaps buffers it wakes the main thread
+// through a dispatch source, which asks Dart to fill the free one.
 //
 // Every method is called on the main thread.
-//
-// On iOS, playback pauses when an interruption begins (a phone call, another
-// app taking the audio session) and resumes when it ends if the system says
-// it should. It also pauses when the output device goes away (headphones
-// unplugged), and when the media services are reset; the next play rebuilds
-// the audio unit. Each of these is reported through playingCallback.
 final class PcmPlayer {
     // Pending means playback should start as soon as it can: when setup has
     // run, if setPlaying(true) came before it, or when an interruption ends
@@ -47,7 +33,6 @@ final class PcmPlayer {
 
     private var playState = PlayState.paused
     private var requestPending = false
-    // Asks again after an empty or failed reply
     private var retryTimer: DispatchSourceTimer?
     private var gain: Float = 1
 
@@ -182,7 +167,6 @@ final class PcmPlayer {
         return unit
     }
 
-    // Sets the format and the render callback, and allocates the unit
     private func configure(
         _ unit: AUAudioUnit,
         queue: SampleQueue,
@@ -224,8 +208,7 @@ final class PcmPlayer {
         try unit.allocateRenderResources()
     }
 
-    // Starts the hardware, building the unit first if the media services were
-    // reset. Returns false and leaves playback paused if that fails.
+    // Returns false, leaving playback paused, if starting fails
     private func start() -> Bool {
         guard let queue, let signal else {
             // setup starts playing
@@ -400,7 +383,6 @@ final class PcmPlayer {
             }
         }
 
-        // The output device went away, for example headphones were unplugged
         private func onRouteChange(_ notification: Notification) {
             guard
                 let rawReason = notification.userInfo?[

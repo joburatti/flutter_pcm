@@ -31,7 +31,6 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
             sampleCallback: { maxFrames, completion in
                 channel.invokeMethod("getSamples", arguments: maxFrames) {
                     reply in
-                    // Anything but a Float32List counts as an empty reply
                     let samples = reply as? FlutterStandardTypedData
                     completion(samples?.type == .float32 ? samples?.data : nil)
                 }

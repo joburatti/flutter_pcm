@@ -28,32 +28,15 @@ data class AudioFormat(val frequency: Int, val channels: Int)
 typealias SampleCallback = (maxFrames: Int) -> Unit
 typealias PlayingCallback = (playing: Boolean) -> Unit
 
-// Plays PCM through an AudioTrack in streaming mode.
-//
-// Threads involved:
+// Threads:
 // - the main thread calls every public method and receives the audio focus
 //   and becoming-noisy callbacks,
-// - audioThread requests samples through sampleCallback and writes them to
-//   the track.
+// - audioThread requests samples and writes them to the track.
 // playState and the request state are shared between them, guarded by lock.
-//
-// At most one getSamples request is outstanding. The audio thread doesn't
-// block on it: the reply is handed over through onSamples, and is played
-// however late it comes, also when it arrives while paused. Nothing is
-// written between the request and its reply, so the reply always fits the
-// space that was free when it was requested.
-//
-// Playing requires audio focus. When the system takes playback away (focus
-// loss, headphones unplugged), playingCallback reports it, and again when a
-// transient focus loss ends and playback resumes by itself.
 //
 // PENDING means playback should start as soon as it can: when setup has run,
 // if setPlaying(true) came before it, or when a transient focus loss ends.
 // The audio thread treats it like PAUSED.
-//
-// If writing to the track fails (e.g. it died with the audioserver), playback
-// pauses the same way and the track is dropped. The next setPlaying(true)
-// builds a new one with the format reported by setup.
 class PcmPlayer(
     context: Context,
     private val sampleCallback: SampleCallback,
@@ -133,7 +116,6 @@ class PcmPlayer(
         return newFormat
     }
 
-    // Builds the track and starts its audio thread, paused
     private fun createTrack(format: AudioFormat) {
         val frequency = format.frequency
         val frameSize = format.channels * 4
@@ -167,7 +149,6 @@ class PcmPlayer(
         }, "flutter_pcm audio").apply { start() }
     }
 
-    // Rebuilds the track if a failure dropped it
     private fun ensureTrack(format: AudioFormat): Boolean {
         if (track != null) {
             return true
@@ -208,8 +189,6 @@ class PcmPlayer(
         track = null
     }
 
-    // Called on behalf of the app. When focus is denied (e.g. during a phone
-    // call) playback stays paused and playingCallback reports it.
     fun setPlaying(nextPlaying: Boolean) {
         val format = format ?: run {
             // Started by setup
@@ -267,8 +246,8 @@ class PcmPlayer(
         track?.pause()
     }
 
-    // Pauses until focus comes back. The noisy receiver stays registered, so
-    // unplugging the headphones meanwhile cancels the resume.
+    // The noisy receiver stays registered, so unplugging the headphones
+    // meanwhile cancels the resume
     private fun pauseUntilFocusGain() {
         if (!isPlaying) {
             return
@@ -366,10 +345,8 @@ class PcmPlayer(
         }
     }
 
-    // Waits until about half the buffer is free, requests that many frames
-    // from Dart and writes the reply, same as on Windows and Linux. Writes
-    // are non-blocking so that pausing (which stops the playback head) can
-    // never stall the thread.
+    // Writes are non-blocking, so that pausing (which stops the playback
+    // head) can never stall the thread
     private fun threadMainLoop(track: AudioTrack, channels: Int) {
         val bufferFrames = track.bufferSizeInFrames
         val minRequestFrames = bufferFrames / 2
@@ -462,8 +439,7 @@ class PcmPlayer(
         }
     }
 
-    // Called on the main thread with the reply to the outstanding request,
-    // or null if it failed
+    // Main thread. reply is null if it failed.
     fun onSamples(reply: FloatArray?) {
         val channels = (format ?: return).channels
         lock.withLock {
@@ -472,7 +448,6 @@ class PcmPlayer(
             }
             requestPending = false
 
-            // Only whole frames, and no more than requested
             val usable = reply?.let { min(it.size, requestedFrames * channels) } ?: 0
             if (usable >= channels) {
                 samples = reply
@@ -487,9 +462,7 @@ class PcmPlayer(
     private companion object {
         const val TAG = "flutter_pcm"
 
-        // Target amount of buffered audio, same as on Windows and Linux
         const val TARGET_LATENCY_MS = 100
-        // How long to wait before asking again after an empty or failed reply
         const val RETRY_DELAY_MS = 10L
 
         // Volume applied while another app holds transient focus that allows

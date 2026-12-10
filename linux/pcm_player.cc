@@ -9,11 +9,9 @@
 namespace flutter_pcm {
 
 namespace {
-// Target amount of buffered audio. Samples are requested from Dart whenever
-// half of it has been played, same as on Windows.
+// Samples are requested when half of it is free (minreq)
 constexpr pa_usec_t kTargetLatency = 100 * PA_USEC_PER_MSEC;
 
-// How long to wait before asking again after an empty or failed reply
 constexpr auto kRetryDelay = std::chrono::milliseconds(10);
 
 enum class Readiness { kPending, kReady, kFailed };
@@ -89,9 +87,8 @@ SetupResult PcmPlayer::SetupLocked() {
     return std::unexpected(connected.error());
   }
 
-  // Use the server's default rate, like the mix format on Windows, so nothing
-  // resamples. The server converts float32 stereo to its own sample format
-  // and channels.
+  // The server's default rate, so nothing resamples. The server converts
+  // float32 stereo to its own sample format and channels.
   if (!WaitForOperation(
           pa_context_get_server_info(context_, ServerInfoCallback, this))) {
     return ContextError("pa_context_get_server_info");
@@ -183,7 +180,6 @@ PcmPlayer::ConnectResult PcmPlayer::ConnectStreamLocked(bool restore_volume) {
   // The server may have adjusted the buffer sizes
   min_request_bytes_ = pa_stream_get_buffer_attr(stream_)->minreq;
 
-  // Follow the stream's volume (the "session volume" in the system mixer)
   pa_context_set_subscribe_callback(context_, SubscribeCallback, this);
   if (!WaitForOperation(pa_context_subscribe(
           context_, PA_SUBSCRIPTION_MASK_SINK_INPUT, nullptr, nullptr))) {
@@ -201,7 +197,6 @@ PcmPlayer::ConnectResult PcmPlayer::ConnectStreamLocked(bool restore_volume) {
   return {};
 }
 
-// Drops the stream and context, keeping the mainloop
 void PcmPlayer::DisconnectLocked() {
   notify_volume_changes_ = false;
   if (stream_) {
@@ -245,9 +240,6 @@ void PcmPlayer::Teardown() {
   mainloop_ = nullptr;
 }
 
-// Called on the audio thread after the stream failed, or reconnecting did.
-// Drops the context and stream, keeping the mainloop, and pauses until the
-// next set_play_state(kPlaying).
 void PcmPlayer::PauseAfterFailureLocked() {
   DisconnectLocked();
   if (play_state_ == kPlaying) {
@@ -256,9 +248,6 @@ void PcmPlayer::PauseAfterFailureLocked() {
   }
 }
 
-// Called on the audio thread after a failure dropped the stream. Connects
-// with the format reported by Setup, letting the server convert if its
-// default has changed. Returns false if that failed.
 bool PcmPlayer::ReconnectLocked() {
   auto result = ConnectContextLocked().and_then(
       [this] { return ConnectStreamLocked(true); });
@@ -292,8 +281,7 @@ void PcmPlayer::set_volume(float v) {
     return;
   }
   volume_ = std::clamp(v, 0.0f, 1.0f);
-  // Volume is a linear gain (amplitude), like on the other platforms.
-  // PulseAudio's volume scale is cubic, so the mixer shows 0.5 as 79%.
+  // Our volume is amplitude, and PulseAudio's scale is cubic
   const pa_volume_t pa_volume = pa_sw_volume_from_linear(volume_);
 
   if (!mainloop_) {
@@ -310,7 +298,6 @@ void PcmPlayer::set_volume(float v) {
   pa_threaded_mainloop_unlock(mainloop_);
 }
 
-// Sets the sink input volume to pa_volume_
 void PcmPlayer::ApplyVolumeLocked() {
   if (!stream_) {
     return;
@@ -327,10 +314,9 @@ void PcmPlayer::ApplyVolumeLocked() {
   }
 }
 
-// Must be called with the mainloop lock held. Waits until a context or
-// stream is ready, or has failed. Doesn't need a timeout: libpulse fails the
-// connection itself if the server stops responding. Woken by the state
-// callbacks.
+// Must be called with the mainloop lock held. Woken by the state callbacks.
+// Needs no timeout: libpulse fails the connection itself if the server stops
+// responding.
 template <typename T> bool PcmPlayer::WaitUntilReady(T *object) {
   for (;;) {
     switch (readiness(object)) {
@@ -368,8 +354,8 @@ std::unexpected<std::string> PcmPlayer::ContextError(const char *name) {
                                      pa_strerror(pa_context_errno(context_))));
 }
 
-// Exits when tearing down. When the stream fails, pauses and waits to
-// reconnect, see PauseAfterFailureLocked.
+// Survives stream failures, so that set_play_state(kPlaying) can reconnect.
+// Exits only on teardown.
 void PcmPlayer::ThreadMainLoop() {
   const size_t frame_size = pa_frame_size(&sample_spec_);
 
@@ -437,8 +423,7 @@ void PcmPlayer::ThreadMainLoop() {
   pa_threaded_mainloop_unlock(mainloop_);
 }
 
-// Runs on the caller's thread with the reply to the outstanding request, or
-// nullptr if it failed
+// Caller's thread. samples is null if the reply failed.
 void PcmPlayer::OnSamples(SampleVectorPtr samples) {
   if (!mainloop_) {
     return;
@@ -447,7 +432,6 @@ void PcmPlayer::OnSamples(SampleVectorPtr samples) {
   pa_threaded_mainloop_lock(mainloop_);
   if (request_pending_) {
     request_pending_ = false;
-    // Only whole frames, and no more than requested
     const size_t channels = sample_spec_.channels;
     if (samples) {
       const size_t count =

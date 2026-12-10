@@ -75,15 +75,13 @@ class FlutterPcmPlugin : FlutterPlugin, MethodCallHandler {
         }
     }
 
-    // Called on the audio thread. Channel calls must happen on the main
-    // thread, so post the request there. The reply goes to the player, unless
-    // the plugin was detached meanwhile.
+    // Called on the audio thread, but channel calls must be made on the main
+    // thread
     private fun callSampleCallback(maxFrames: Int) {
         mainHandler.post {
             val channel = channel ?: return@post
             channel.invokeMethod("getSamples", maxFrames, object : Result {
                 override fun success(result: Any?) {
-                    // Anything but a Float32List counts as an empty reply
                     player?.onSamples(result as? FloatArray)
                 }
 

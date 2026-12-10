@@ -18,7 +18,6 @@
 using namespace std::chrono_literals;
 
 namespace {
-// How long to wait before asking again after an empty or failed reply
 constexpr auto kRetryDelay = 10ms;
 } // namespace
 
@@ -29,6 +28,8 @@ const IID IID_IAudioSessionManager = __uuidof(IAudioSessionManager);
 const IID IID_IAudioRenderClient = __uuidof(IAudioRenderClient);
 const IID IID_ISimpleAudioVolume = __uuidof(ISimpleAudioVolume);
 
+// Passed with our own volume changes, so that they don't echo back as
+// onVolumeChanged
 const GUID CONTEXT_GUID = {0xDEADBEEF, 0xDEAD, 0xBEEF, 0xDE, 0xAD, 0xBE,
                            0xEF,       0xDE,   0xAD,   0xBE, 0xEF};
 const GUID AUDIO_CLIENT_GUID = {0x01020304, 0x0506, 0x0708, 0x09, 0x0a, 0x0b,
@@ -59,11 +60,6 @@ const GUID AUDIO_CLIENT_GUID = {0x01020304, 0x0506, 0x0708, 0x09, 0x0a, 0x0b,
   }
 
 namespace flutter_pcm {
-//-----------------------------------------------------------
-// Client implementation of IAudioSessionEvents interface.
-// WASAPI calls these methods to notify the application when
-// a parameter or property of the audio session changes.
-//-----------------------------------------------------------
 class AudioSessionEvents : public IAudioSessionEvents {
   std::atomic<ULONG> ref_count_;
   const std::function<void(float)> on_volume_change_;
@@ -76,8 +72,6 @@ public:
         on_disconnect_(disconnect) {}
 
   ~AudioSessionEvents() {}
-
-  // IUnknown methods -- AddRef, Release, and QueryInterface
 
   ULONG STDMETHODCALLTYPE AddRef() { return ++ref_count_; }
 
@@ -102,8 +96,6 @@ public:
     }
     return S_OK;
   }
-
-  // Notification methods for audio session events
 
   HRESULT STDMETHODCALLTYPE OnDisplayNameChanged(LPCWSTR newDisplayName,
                                                  LPCGUID eventContext) {
@@ -147,9 +139,9 @@ public:
   }
 };
 
-// Our stream format: float32 stereo at the mix format's rate. The mix format
-// may use another sample type (16- or 24-bit integer, or float64) or channel
-// layout, which Windows converts to thanks to AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM.
+// The mix format's rate, so nothing resamples. Its sample type (16- or 24-bit
+// integer, or float64) and channel layout may differ:
+// AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM converts.
 std::vector<uint8_t> FloatFormat(const WAVEFORMATEX *mix) {
   constexpr WORD channels = 2;
   WAVEFORMATEXTENSIBLE f = {};
@@ -174,8 +166,8 @@ struct ComRelease {
 };
 template <typename T> using ComPtr = std::unique_ptr<T, ComRelease>;
 
-// The objects belonging to one opening of the device. Lives on the audio
-// thread, between CoInitializeEx and CoUninitialize.
+// One opening of the device. Must live on the audio thread, between
+// CoInitializeEx and CoUninitialize.
 struct PcmPlayer::Device {
   ComPtr<IAudioSessionEvents> events;
   ComPtr<IAudioSessionControl> session_control;
@@ -185,12 +177,10 @@ struct PcmPlayer::Device {
   uint32_t buffer_frame_count = 0;
   uint32_t sample_rate = 0;
   uint32_t channels = 0;
-  // Whether the stream is running. It is stopped while paused.
   bool started = false;
 
-  // Starts or stops the stream, if it isn't in that state yet. Stopping keeps
-  // the buffered audio, which plays when the stream starts again, and leaves
-  // the session inactive.
+  // Stop, not Reset: it keeps the buffered audio for resuming, and leaves the
+  // session inactive.
   HRESULT SetStarted(bool start) {
     if (start == started) {
       return S_OK;
@@ -229,7 +219,7 @@ SetupResult PcmPlayer::Setup() {
     return std::unexpected("Setup has already been called");
   }
 
-  // The audio thread opens the device and reports the result
+  // The device's COM objects live on the audio thread, so it opens the device
   std::promise<SetupResult> promise;
   auto future = promise.get_future();
   audio_thread_ =
@@ -258,8 +248,6 @@ void PcmPlayer::Teardown() {
   }
 }
 
-// Called on the audio thread after the device failed, or reopening it did.
-// Pauses until the next set_play_state(kPlaying).
 void PcmPlayer::PauseAfterFailure() {
   bool was_playing;
   {
@@ -292,15 +280,13 @@ void PcmPlayer::set_volume(float v) {
   cv_.notify_all();
 }
 
-// Exits when tearing down, or when opening the device failed during setup
-// (reported through the promise). When the device fails later, pauses and
-// waits to reopen it, see PauseAfterFailure.
+// Survives device failures, so that set_play_state(kPlaying) can reopen the
+// device. Exits only on teardown, or when setup failed.
 void PcmPlayer::ThreadRunner(std::promise<SetupResult> promise) {
   HRESULT hr = CoInitializeEx(0, 0);
   CHECK_RESULT_PROMISE("CoInitializeEx");
 
   {
-    // Empty while closed after a failure
     std::optional<Device> device;
     device.emplace();
     auto result = OpenDevice(*device);
@@ -328,7 +314,6 @@ void PcmPlayer::ThreadRunner(std::promise<SetupResult> promise) {
         break;
       }
 
-      // Open the current default endpoint with the format reported by Setup
       device.emplace();
       if (auto reopened = OpenDevice(*device); !reopened) {
         device.reset();
@@ -406,12 +391,9 @@ SetupResult PcmPlayer::OpenDevice(Device &device) {
   }
   auto pwfx = reinterpret_cast<const WAVEFORMATEX *>(wave_format.data());
 
-  // The requested period here will be the minimum buffer length the driver
-  // uses. If we request too short a buffer, the driver will make it longer.
-  // We fill half of this buffer at a time. Go with 100ms for now.
-  // Windows converts the format if it isn't the mix format: the sample type
-  // unless the mix format is float32, the channels unless the mix format is
-  // stereo, and the rate when reopening on another device.
+  // The driver may make the buffer longer than asked. Windows converts what
+  // differs from the mix format, including the rate when reopening on
+  // another device.
   hr = device.audio_client->Initialize(
       AUDCLNT_SHAREMODE_SHARED,
       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
@@ -546,8 +528,7 @@ bool PcmPlayer::ThreadMainLoop(Device &device) {
   return true;
 }
 
-// Runs on the platform thread with the reply to the outstanding request, or
-// nullptr if it failed
+// Platform thread. samples is null if the reply failed.
 void PcmPlayer::OnSamples(SampleVectorPtr samples) {
   const std::lock_guard<std::mutex> lock(mutex_);
   if (!request_pending_) {
@@ -555,7 +536,6 @@ void PcmPlayer::OnSamples(SampleVectorPtr samples) {
   }
   request_pending_ = false;
 
-  // Only whole frames, and no more than requested
   if (samples) {
     const size_t count = std::min<size_t>(
         samples->size(), (size_t)requested_frames_ * channels_);
