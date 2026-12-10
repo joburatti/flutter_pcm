@@ -3,9 +3,14 @@
 // Run with: flutter test integration_test/darwin_playback_test.dart -d macos
 // (or -d <iOS simulator or device>)
 //
-// The test can't inspect the stream from the outside, and it doesn't cover
-// iOS interruptions or route changes.
+// The test can't inspect the stream from the outside. On iOS, it posts the
+// audio session's notifications for interruptions, unplugged headphones and
+// media services resets through a channel in the example's AppDelegate,
+// since none of them can be caused for real on a simulator.
 
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -28,6 +33,84 @@ void main() {
     await playback.resume();
     await playback.expectOddRepliesHandled();
 
+    if (Platform.isIOS) {
+      await expectSessionNotificationsHandled(playback);
+    }
+
     await FlutterPcm.setPlaying(false);
   });
+}
+
+const _session = MethodChannel('flutter_pcm_example/session');
+
+/// Posts an audio session notification, as the system would
+Future<void> post(String notification, [bool? shouldResume]) async {
+  await _session.invokeMethod<void>(notification, shouldResume);
+  // Let the reports reach Dart
+  await Future.delayed(const Duration(milliseconds: 300));
+}
+
+/// Checks the iOS session notifications. Call while playing.
+Future<void> expectSessionNotificationsHandled(Playback playback) async {
+  final playingChanges = playback.playingChanges;
+
+  Future<void> expectPulling() async {
+    final from = playback.source.framesRequested;
+    await Future.delayed(const Duration(milliseconds: 500));
+    expect(playback.source.framesRequested, greaterThan(from));
+  }
+
+  Future<void> play() async {
+    await FlutterPcm.setPlaying(true);
+    await expectPulling();
+  }
+
+  // An interruption (like a phone call) pauses, and its end resumes when the
+  // system says playback should. Both are reported.
+  await post('interruptionBegan');
+  expect(playingChanges, [false]);
+  await playback.expectNoPulling();
+  await post('interruptionEnded', true);
+  expect(playingChanges, [false, true]);
+  await expectPulling();
+
+  // When the system says playback shouldn't resume, it stays paused until
+  // the app plays again
+  await post('interruptionBegan');
+  await post('interruptionEnded', false);
+  expect(playingChanges, [false, true, false]);
+  await playback.expectNoPulling();
+  await play();
+
+  // Pausing during an interruption cancels the resume
+  await post('interruptionBegan');
+  await FlutterPcm.setPlaying(false);
+  await post('interruptionEnded', true);
+  expect(playingChanges, [false, true, false, false]);
+  await playback.expectNoPulling();
+  await play();
+
+  // Unplugging headphones pauses until the app plays again
+  await post('oldDeviceUnavailable');
+  expect(playingChanges, [false, true, false, false, false]);
+  await playback.expectNoPulling();
+  await play();
+
+  // Also during an interruption: the resume is cancelled, and only the
+  // interruption is reported
+  await post('interruptionBegan');
+  await post('oldDeviceUnavailable');
+  await post('interruptionEnded', true);
+  expect(playingChanges, [false, true, false, false, false, false]);
+  await playback.expectNoPulling();
+  await play();
+
+  // A media services reset pauses and drops the audio unit. Playing again
+  // builds a new one, which plays at the normal rate.
+  await post('mediaServicesReset');
+  expect(playingChanges, [false, true, false, false, false, false, false]);
+  await playback.expectNoPulling();
+  await FlutterPcm.setPlaying(true);
+  await playback.expectNormalRate();
+  expect(playingChanges, [false, true, false, false, false, false, false]);
 }

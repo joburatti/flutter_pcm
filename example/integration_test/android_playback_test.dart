@@ -1,11 +1,15 @@
 // Android-only integration test: plays silence through AudioTrack.
 //
-// Run with: flutter test integration_test/android_playback_test.dart -d <device>
+// Run from example/ with:
+//   ../.github/scripts/android_test.sh integration_test/android_playback_test.dart
+// on an emulator with a google_apis image, where adb can run as root.
 //
 // The test runs on the device, so it can't inspect the stream from the
 // outside the way the Linux test does with pactl. Audio focus is taken away
 // through a channel in the example's MainActivity, which requests focus
-// itself the way a phone call or another app would.
+// itself the way a phone call or another app would. What needs root
+// (unplugging headphones, restarting the audio server) is asked of the host
+// through another channel there, which the script answers.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,6 +98,54 @@ void main() {
     expect(source.framesRequested, greaterThan(replayedFrom));
     expect(playingChanges, [false, true, false, false]);
 
+    // Unplugging headphones pauses until the app plays again
+    await runOnHost('becoming-noisy');
+    expect(playingChanges, [false, true, false, false, false]);
+    await playback.expectNoPulling();
+    final unpluggedFrom = source.framesRequested;
+    await FlutterPcm.setPlaying(true);
+    await Future.delayed(const Duration(milliseconds: 500));
+    expect(source.framesRequested, greaterThan(unpluggedFrom));
+
+    // Also while waiting for a transient focus loss to end: the resume is
+    // cancelled, and only the focus loss is reported
+    await takeFocus('transient');
+    expect(playingChanges, [false, true, false, false, false, false]);
+    await runOnHost('becoming-noisy');
+    await returnFocus();
+    expect(playingChanges, [false, true, false, false, false, false]);
+    await playback.expectNoPulling();
+    await FlutterPcm.setPlaying(true);
+    await Future.delayed(const Duration(milliseconds: 300));
+
+    // A restart of the audio server is hidden from the app: AudioTrack
+    // restores itself, and playback goes on without a report. (So the
+    // player's own handling of a failed write, ERROR_DEAD_OBJECT, can't be
+    // reached this way.)
+    await runOnHost('kill-audioserver');
+    await Future.delayed(const Duration(seconds: 1));
+    await playback.expectNormalRate();
+    expect(playingChanges, [false, true, false, false, false, false]);
+
     await FlutterPcm.setPlaying(false);
   });
+}
+
+const _host = MethodChannel('flutter_pcm_example/host');
+
+/// Asks the host to run [command] through adb as root, and waits until it
+/// has. Only works when run by `.github/scripts/android_test.sh`.
+Future<void> runOnHost(String command) async {
+  await _host
+      .invokeMethod<void>('run', command)
+      .timeout(
+        const Duration(seconds: 30),
+        onTimeout:
+            () => fail(
+              'The host didn\'t run "$command". Run this test with '
+              '.github/scripts/android_test.sh.',
+            ),
+      );
+  // Let the effects reach Dart
+  await Future.delayed(const Duration(milliseconds: 300));
 }

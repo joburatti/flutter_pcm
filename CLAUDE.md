@@ -26,7 +26,7 @@ cd example && flutter test integration_test/windows_playback_test.dart -d window
 cd example && flutter build linux --debug
 cd example && flutter test integration_test/linux_playback_test.dart -d linux
 cd example && flutter build apk --debug
-cd example && flutter test integration_test/android_playback_test.dart -d emulator-5554
+cd example && ../.github/scripts/android_test.sh integration_test/android_playback_test.dart   # google_apis emulator (adb root)
 cd example && flutter test integration_test/darwin_playback_test.dart -d macos   # Darwin hosts only
 cd example && flutter test integration_test/play_before_setup_test.dart -d linux # any platform
 ```
@@ -48,16 +48,18 @@ The checks shared by every platform live in `integration_test/common.dart`. `Sil
 
 `android_playback_test.dart` runs on the device, so it can't inspect the stream from outside. Besides the shared steps, it checks audio focus: a transient loss that allows ducking keeps playing, a transient loss pauses and the regained focus resumes, pausing while waiting for focus cancels the resume, and a permanent loss pauses until the app plays again. To take focus away, it calls the `flutter_pcm_example/focus` channel in the example's `MainActivity`, which requests focus with its own listener; Android tracks focus per listener, so this competes with the player inside the same app. To check a real call by hand, play in the example app and simulate a call with `adb emu gsm call 5551234` and then `adb emu gsm cancel 5551234`. During the call, `adb shell dumpsys audio` should show our player `paused`, and afterwards `started`.
 
-`darwin_playback_test.dart` runs on macOS or iOS. It only takes the shared steps; it doesn't cover iOS interruptions or route changes.
+It also asks the host for what an app can't do: it calls the `flutter_pcm_example/host` channel in `MainActivity`, which logs the request as `<id> <command>` with the tag `flutter_pcm_host` and replies when a broadcast with that id arrives. `.github/scripts/android_test.sh` follows that log, runs the command through adb as root and sends the broadcast, so the test must run through the script, on an emulator whose image allows `adb root` (`google_apis`, not `google_apis_playstore`). With it, the test sends `AUDIO_BECOMING_NOISY` (headphones unplugged), while playing and while waiting for a transient focus loss to end, and kills `audioserver`. Killing the server doesn't reach the player's failed-write path: `AudioTrack` restores itself (while the server is down, its calls wait for it), so playback goes on unreported. The `ERROR_DEAD_OBJECT` handling stays untested.
 
-The example app has `windows/`, `linux/` and `android/` runners. To try the Darwin code, first run `flutter create --platforms=macos,ios .` in `example/`.
+`darwin_playback_test.dart` runs on macOS or iOS. On iOS it adds the session notifications, posted through the `flutter_pcm_example/session` channel in the example's `AppDelegate` (none of them can be caused for real on a simulator): an interruption pauses, and its end resumes only with `shouldResume` and unless the app paused meanwhile; `oldDeviceUnavailable` (headphones unplugged) pauses until the app plays again, also cancelling a resume after an interruption; and a media services reset pauses, after which playing builds a new audio unit.
+
+The example app has `windows/`, `linux/`, `android/`, `ios/` and `macos/` runners.
 
 ### CI
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`; other branches can be run by hand with `gh workflow run CI --ref <branch>`. It has one job per platform, and each runs its platform's integration test and then `play_before_setup_test.dart`:
 - **linux**: analyze, widget test, and `linux_playback_test.dart`. The runner has no session or sound card. The job starts a user systemd manager with `loginctl enable-linger`, so the test's `systemctl --user` restarts work, and runs PipeWire with a 5.1 null sink defined in a config file, so the sink survives restarts and our stereo stream is remapped. It uses `xvfb-run`. It builds with clang 19 through symlinks on `PATH`, because Flutter always uses plain `clang++`, and Ubuntu 24.04's clang 18 can't use `std::expected` from libstdc++ 14.
-- **android**: builds the APK, then runs `android_playback_test.dart` on API 24 and API 35 emulators (KVM). API 24, the minSdk, runs the code for before Android 8 (the deprecated focus API, and the player ducking itself). Emulator audio stays enabled. Installing the app sometimes hangs (seen on API 24), so `.github/scripts/android_test.sh` turns off the package verifier, waits for the package manager, and gives each test file 5 minutes and one retry after uninstalling the app.
+- **android**: builds the APK, then runs `android_playback_test.dart` on API 24 and API 35 emulators (KVM). API 24, the minSdk, runs the code for before Android 8 (the deprecated focus API, and the player ducking itself). Emulator audio stays enabled. Installing the app sometimes hangs (seen on API 24), so `.github/scripts/android_test.sh` (which also runs `adb root` and answers the test's host requests) turns off the package verifier, waits for the package manager, and gives each test file 5 minutes and one retry after uninstalling the app.
 - **windows**: installs the VB-CABLE virtual sound card (`LABSN/sound-ci-helpers`), starts `Audiosrv`, and runs `windows_playback_test.dart`. The runner's MSVC builds with `/WX`, and newer versions warn about more than older ones.
-- **darwin**: installs the Background Music virtual device (`LABSN/sound-ci-helpers`), generates the `macos/` and `ios/` runners with `flutter create`, and builds and runs `darwin_playback_test.dart` on macOS and on a booted iPhone simulator. Installing or launching on the simulator sometimes hangs, so each iOS test file gets 10 minutes and one retry on an erased and rebooted simulator.
+- **darwin**: installs the Background Music virtual device (`LABSN/sound-ci-helpers`) and builds and runs `darwin_playback_test.dart` on macOS and on a booted iPhone simulator. Installing or launching on the simulator sometimes hangs, so each iOS test file gets 10 minutes and one retry on an erased and rebooted simulator.
 
 The Flutter version is pinned in `FLUTTER_VERSION`.
 
