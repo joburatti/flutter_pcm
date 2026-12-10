@@ -9,7 +9,7 @@
 # must use a google_apis image (not google_apis_playstore).
 device=${ANDROID_SERIAL:-emulator-5554}
 adb="adb -s $device"
-package=com.example.flutter_pcm_example
+package=io.github.joburatti.flutter_pcm_example
 
 $adb root
 for i in $(seq 30); do

@@ -89,7 +89,7 @@ Known gaps: there is no `teardown` in the Dart API, so native players live until
 
 ## Android (`android/`)
 
-- Kotlin, no JNI or NDK; minSdk 24. Package and namespace `com.example.flutter_pcm`.
+- Kotlin, no JNI or NDK; minSdk 24. Package and namespace `io.github.joburatti.flutter_pcm`.
 - Focus: a permanent loss or `ACTION_AUDIO_BECOMING_NOISY` pauses until the app plays again, also while waiting for a transient loss to end. Android 8+ ducks for us; below 8 the player ducks itself.
 
 ## Darwin (`darwin/flutter_pcm/Sources/flutter_pcm/`)

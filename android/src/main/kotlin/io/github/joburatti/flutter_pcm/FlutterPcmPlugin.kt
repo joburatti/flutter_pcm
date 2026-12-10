@@ -1,4 +1,4 @@
-package com.example.flutter_pcm
+package io.github.joburatti.flutter_pcm
 
 import android.os.Handler
 import android.os.Looper
