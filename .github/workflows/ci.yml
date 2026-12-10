@@ -143,6 +143,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # The test needs adb as root (google_apis images allow it), to restart
+      # the audio server and send the broadcast for unplugged headphones.
       # The emulator keeps audio enabled (the default options include
       # -noaudio). The host has no sound server, so QEMU plays into a null
       # backend.
@@ -189,7 +191,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test integration_test/play_before_setup_test.dart -d windows
 
-  # The example has no macos/ or ios/ runner checked in; generate them.
+  # The example has no macos/ or ios/ runner checked in; generate them. The
+  # test's native hooks are in the test_hooks plugin, which they register.
   darwin:
     runs-on: macos-15
     timeout-minutes: 45
