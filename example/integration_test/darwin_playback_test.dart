@@ -20,7 +20,6 @@ void main() {
     final playback = Playback();
 
     await playback.setup();
-    expect(playback.format.channels, 2);
 
     await playback.play();
     // Volume is a gain applied by the player; nothing reports it back

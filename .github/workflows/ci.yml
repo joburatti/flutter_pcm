@@ -57,7 +57,7 @@ jobs:
       # systemd manager (the test restarts PipeWire with systemctl --user) and
       # give PipeWire a null sink. The sink is configured in a file rather
       # than loaded with pactl, so it comes back when the test restarts the
-      # server.
+      # server. It is 5.1, so our stereo stream has to be remapped.
       - name: Start PipeWire
         run: |
           mkdir -p ~/.config/pipewire/pipewire.conf.d
@@ -69,7 +69,7 @@ jobs:
                 node.name        = "ci-sink"
                 node.description = "CI null sink"
                 media.class      = Audio/Sink
-                audio.position   = [ FL FR ]
+                audio.position   = [ FL FR FC LFE RL RR ]
                 audio.rate       = 48000
                 object.linger    = true
                 monitor.channel-volumes = true
@@ -94,6 +94,7 @@ jobs:
           done
           pactl info
           pactl list short sinks
+          pactl list short sinks | grep -q 'ci-sink.*6ch'
 
       - name: Integration test
         working-directory: example

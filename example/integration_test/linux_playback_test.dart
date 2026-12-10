@@ -62,11 +62,12 @@ void main() {
     final sinkInput = await findSinkInput();
     expect(sinkInput, isNotNull);
     expect(sinkInput!['corked'], isTrue);
-    // Always float32, at the server's rate and channel count
+    // Always float32 stereo, at the server's rate
     expect(
       sinkInput['sample_specification'],
-      '${floatSampleFormat()} ${format.channels}ch ${format.frequency}Hz',
+      '${floatSampleFormat()} 2ch ${format.frequency}Hz',
     );
+    expect(sinkInput['channel_map'], 'front-left,front-right');
     expect(volumePercent(sinkInput), mixerPercent(0.8));
 
     // Playing uncorks the stream
@@ -155,8 +156,9 @@ void main() {
     expect(newSinkInput['corked'], isFalse);
     expect(
       newSinkInput['sample_specification'],
-      '${floatSampleFormat()} ${format.channels}ch ${format.frequency}Hz',
+      '${floatSampleFormat()} 2ch ${format.frequency}Hz',
     );
+    expect(newSinkInput['channel_map'], 'front-left,front-right');
     expect(volumePercent(newSinkInput), 130);
     expect(externalVolumes.length, 2);
     await FlutterPcm.setPlaying(false);

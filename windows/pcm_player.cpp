@@ -147,31 +147,23 @@ public:
   }
 };
 
-// Our stream format: float32 at the mix format's rate and channel count, with
-// its channel mask. The mix format may use another sample type (16- or 24-bit
-// integer, or float64), which Windows converts to thanks to
-// AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM.
+// Our stream format: float32 stereo at the mix format's rate. The mix format
+// may use another sample type (16- or 24-bit integer, or float64) or channel
+// layout, which Windows converts to thanks to AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM.
 std::vector<uint8_t> FloatFormat(const WAVEFORMATEX *mix) {
+  constexpr WORD channels = 2;
   WAVEFORMATEXTENSIBLE f = {};
   f.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-  f.Format.nChannels = mix->nChannels;
+  f.Format.nChannels = channels;
   f.Format.nSamplesPerSec = mix->nSamplesPerSec;
   f.Format.wBitsPerSample = 32;
-  f.Format.nBlockAlign = static_cast<WORD>(mix->nChannels * sizeof(float));
+  f.Format.nBlockAlign = static_cast<WORD>(channels * sizeof(float));
   f.Format.nAvgBytesPerSec = f.Format.nSamplesPerSec * f.Format.nBlockAlign;
   f.Format.cbSize =
       static_cast<WORD>(sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
   f.Samples.wValidBitsPerSample = 32;
   f.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-  if (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-      mix->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
-    f.dwChannelMask =
-        reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(mix)->dwChannelMask;
-  } else if (mix->nChannels == 1) {
-    f.dwChannelMask = KSAUDIO_SPEAKER_MONO;
-  } else if (mix->nChannels == 2) {
-    f.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
-  }
+  f.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
 
   auto bytes = reinterpret_cast<const uint8_t *>(&f);
   return {bytes, bytes + sizeof(f)};
@@ -402,8 +394,8 @@ SetupResult PcmPlayer::OpenDevice(Device &device) {
                           std::out_ptr(device.audio_client));
   CHECK_RESULT_SETUP("Activate AudioClient");
 
-  // Use the device's mix rate and channel count, unless reopening: Dart keeps
-  // producing the format reported by Setup, which the new device may not share
+  // Use the device's mix rate, unless reopening: Dart keeps producing the
+  // format reported by Setup, which the new device may not share
   std::vector<uint8_t> wave_format = wave_format_;
   if (!reopening) {
     auto mix_format = std::unique_ptr<WAVEFORMATEX, decltype(&CoTaskMemFree)>(
@@ -417,9 +409,9 @@ SetupResult PcmPlayer::OpenDevice(Device &device) {
   // The requested period here will be the minimum buffer length the driver
   // uses. If we request too short a buffer, the driver will make it longer.
   // We fill half of this buffer at a time. Go with 100ms for now.
-  // Windows converts the format if it isn't the mix format: always for the
-  // sample type unless the mix format is float32, and for the rate and
-  // channels when reopening on another device.
+  // Windows converts the format if it isn't the mix format: the sample type
+  // unless the mix format is float32, the channels unless the mix format is
+  // stereo, and the rate when reopening on another device.
   hr = device.audio_client->Initialize(
       AUDCLNT_SHAREMODE_SHARED,
       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
