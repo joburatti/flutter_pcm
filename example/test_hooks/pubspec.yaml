@@ -1,0 +1,19 @@
+name: test_hooks
+description: "Native hooks for the example's integration tests."
+publish_to: 'none'
+version: 0.0.1
+
+environment:
+  sdk: ^3.7.2
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin, so that Flutter registers it in the runners that CI generates
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: TestHooksPlugin

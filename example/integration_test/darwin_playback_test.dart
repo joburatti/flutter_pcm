@@ -5,8 +5,9 @@
 //
 // The test can't inspect the stream from the outside. On iOS, it posts the
 // audio session's notifications for interruptions, unplugged headphones and
-// media services resets through a channel in the example's AppDelegate,
-// since none of them can be caused for real on a simulator.
+// media services resets through a channel of the test_hooks plugin
+// (example/test_hooks), since none of them can be caused for real on a
+// simulator.
 
 import 'dart:io';
 

@@ -191,6 +191,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test integration_test/play_before_setup_test.dart -d windows
 
+  # The example has no macos/ or ios/ runner checked in; generate them. The
+  # test's native hooks are in the test_hooks plugin, which they register.
   darwin:
     runs-on: macos-15
     timeout-minutes: 45
@@ -205,6 +207,10 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+
+      - name: Create runners
+        working-directory: example
+        run: flutter create --platforms=macos,ios .
 
       - name: Build macOS
         working-directory: example
