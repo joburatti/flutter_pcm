@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'flutter_pcm'
-  s.version          = '0.0.1'
+  s.version          = '0.1.0'
   s.summary          = 'Plays raw PCM audio by pull'
   s.description      = 'Plays raw PCM audio by pull: the output device asks Dart for blocks of float32 stereo samples at its own rate.'
   s.homepage         = 'https://github.com/joburatti/flutter_pcm'

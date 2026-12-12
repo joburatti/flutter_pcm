@@ -2,12 +2,18 @@ name: flutter_pcm
 description: >-
   Plays raw PCM audio by pull: the output device asks Dart for blocks of
   float32 stereo samples at its own rate. Android, iOS, macOS, Linux and Windows.
-version: 0.0.1
+version: 0.1.0
 repository: https://github.com/joburatti/flutter_pcm
+topics:
+  - audio
+  - pcm
+  - sound
+  - synthesizer
+  - audio-player
 
 environment:
-  sdk: ^3.7.2
-  flutter: '>=3.3.0'
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
 
 dependencies:
   flutter:
