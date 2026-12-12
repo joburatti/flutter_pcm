@@ -82,6 +82,8 @@ The API docs in `lib/flutter_pcm.dart` give the details per platform.
 
 ## Limitations
 
+- iOS and macOS playback passes the integration tests but hasn't yet
+  been listened to on real hardware.
 - There is no teardown: the player lives as long as the app.
 - After a hot restart, `setup` fails with `already_set_up`; use a full
   restart.
