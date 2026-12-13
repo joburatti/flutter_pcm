@@ -63,7 +63,7 @@ class SilentSource {
 class Playback {
   final source = SilentSource();
   final externalVolumes = <double>[];
-  final playingChanges = <bool>[];
+  final playingChanges = <PlayingState>[];
 
   AudioFormat get format => source.format;
 

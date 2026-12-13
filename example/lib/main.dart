@@ -60,9 +60,9 @@ class _MyAppState extends State<MyApp> {
     });
   }
 
-  void _onPcmPlayingChanged(bool playing) {
+  void _onPcmPlayingChanged(PlayingState state) {
     setState(() {
-      _playing = playing;
+      _playing = state == PlayingState.playing;
     });
   }
 

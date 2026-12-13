@@ -63,32 +63,36 @@ void main() {
     expect(await FlutterPcm.getVolume(), closeTo(0.5, 0.001));
     expect(playingChanges, isEmpty);
 
-    // A transient focus loss (like a phone call) pauses, and regaining focus
-    // resumes. Both are reported.
+    const playing = PlayingState.playing;
+    const paused = PlayingState.paused;
+    const interrupted = PlayingState.interrupted;
+
+    // A transient focus loss (like a phone call) interrupts, and regaining
+    // focus resumes. Both are reported.
     await takeFocus('transient');
-    expect(playingChanges, [false]);
+    expect(playingChanges, [interrupted]);
     await playback.expectNoPulling();
     final resumedFrom = source.framesRequested;
     await returnFocus();
-    expect(playingChanges, [false, true]);
+    expect(playingChanges, [interrupted, playing]);
     await Future.delayed(const Duration(milliseconds: 300));
     expect(source.framesRequested, greaterThan(resumedFrom));
 
-    // Pausing while waiting for focus cancels the resume
+    // Pausing while waiting for focus cancels the resume, without a report
     await takeFocus('transient');
-    expect(playingChanges, [false, true, false]);
+    expect(playingChanges, [interrupted, playing, interrupted]);
     await FlutterPcm.setPlaying(false);
     await returnFocus();
-    expect(playingChanges, [false, true, false]);
+    expect(playingChanges, [interrupted, playing, interrupted]);
     await playback.expectNoPulling();
 
     // A permanent loss pauses until the app plays again
     await FlutterPcm.setPlaying(true);
     await Future.delayed(const Duration(milliseconds: 300));
     await takeFocus('gain');
-    expect(playingChanges, [false, true, false, false]);
+    expect(playingChanges, [interrupted, playing, interrupted, paused]);
     await returnFocus();
-    expect(playingChanges, [false, true, false, false]);
+    expect(playingChanges, [interrupted, playing, interrupted, paused]);
     await playback.expectNoPulling();
 
     // Playing again takes focus back
@@ -96,11 +100,11 @@ void main() {
     await FlutterPcm.setPlaying(true);
     await Future.delayed(const Duration(milliseconds: 500));
     expect(source.framesRequested, greaterThan(replayedFrom));
-    expect(playingChanges, [false, true, false, false]);
+    expect(playingChanges, [interrupted, playing, interrupted, paused]);
 
     // Unplugging headphones pauses until the app plays again
     await runOnHost('becoming-noisy');
-    expect(playingChanges, [false, true, false, false, false]);
+    expect(playingChanges, [interrupted, playing, interrupted, paused, paused]);
     await playback.expectNoPulling();
     final unpluggedFrom = source.framesRequested;
     await FlutterPcm.setPlaying(true);
@@ -108,12 +112,13 @@ void main() {
     expect(source.framesRequested, greaterThan(unpluggedFrom));
 
     // Also while waiting for a transient focus loss to end: the resume is
-    // cancelled, and only the focus loss is reported
+    // cancelled, and the pause is reported after the interruption
+    final beforeInterruption = [...playingChanges];
     await takeFocus('transient');
-    expect(playingChanges, [false, true, false, false, false, false]);
+    expect(playingChanges, [...beforeInterruption, interrupted]);
     await runOnHost('becoming-noisy');
     await returnFocus();
-    expect(playingChanges, [false, true, false, false, false, false]);
+    expect(playingChanges, [...beforeInterruption, interrupted, paused]);
     await playback.expectNoPulling();
     await FlutterPcm.setPlaying(true);
     await Future.delayed(const Duration(milliseconds: 300));
@@ -122,10 +127,11 @@ void main() {
     // restores itself, and playback goes on without a report. (So the
     // player's own handling of a failed write, ERROR_DEAD_OBJECT, can't be
     // reached this way.)
+    final beforeRestart = [...playingChanges];
     await runOnHost('kill-audioserver');
     await Future.delayed(const Duration(seconds: 1));
     await playback.expectNormalRate();
-    expect(playingChanges, [false, true, false, false, false, false]);
+    expect(playingChanges, beforeRestart);
 
     await FlutterPcm.setPlaying(false);
   });
@@ -140,11 +146,10 @@ Future<void> runOnHost(String command) async {
       .invokeMethod<void>('run', command)
       .timeout(
         const Duration(seconds: 30),
-        onTimeout:
-            () => fail(
-              'The host didn\'t run "$command". Run this test with '
-              '.github/scripts/android_test.sh.',
-            ),
+        onTimeout: () => fail(
+          'The host didn\'t run "$command". Run this test with '
+          '.github/scripts/android_test.sh.',
+        ),
       );
   // Let the effects reach Dart
   await Future.delayed(const Duration(milliseconds: 300));

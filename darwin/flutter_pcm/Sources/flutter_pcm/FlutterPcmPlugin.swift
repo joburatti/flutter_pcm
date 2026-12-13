@@ -35,8 +35,15 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
                     completion(samples?.type == .float32 ? samples?.data : nil)
                 }
             },
-            playingCallback: { playing in
-                channel.invokeMethod("onPlayingChanged", arguments: playing)
+            playingCallback: { change in
+                switch change {
+                case .playing:
+                    channel.invokeMethod("onPlayingChanged", arguments: true)
+                case .paused:
+                    channel.invokeMethod("onPlayingChanged", arguments: false)
+                case .interrupted:
+                    channel.invokeMethod("onInterrupted", arguments: nil)
+                }
             }
         )
         super.init()

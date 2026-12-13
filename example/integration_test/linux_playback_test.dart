@@ -118,7 +118,7 @@ void main() {
     ]);
     expect(restart.exitCode, 0, reason: '${restart.stderr}');
     await Future.delayed(const Duration(milliseconds: 500));
-    expect(playingChanges, [false]);
+    expect(playingChanges, [PlayingState.paused]);
     final failedFrames = source.framesRequested;
     await Future.delayed(const Duration(milliseconds: 500));
     expect(source.framesRequested, failedFrames);
@@ -129,7 +129,7 @@ void main() {
     try {
       await FlutterPcm.setPlaying(true);
       await Future.delayed(const Duration(milliseconds: 300));
-      expect(playingChanges, [false, false]);
+      expect(playingChanges, [PlayingState.paused, PlayingState.paused]);
       expect(source.framesRequested, failedFrames);
     } finally {
       await Process.run('systemctl', ['--user', 'start', ...pulseUnits]);
@@ -147,7 +147,7 @@ void main() {
     // volume including the boost, without reporting either back
     await FlutterPcm.setPlaying(true);
     await Future.delayed(const Duration(seconds: 1));
-    expect(playingChanges, [false, false]);
+    expect(playingChanges, [PlayingState.paused, PlayingState.paused]);
     expect(
       source.framesRequested,
       greaterThan(failedFrames + format.frequency / 2),
