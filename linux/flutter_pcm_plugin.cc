@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "pcm_player.h"
+#include "sleep_inhibitor.h"
 
 #define FLUTTER_PCM_PLUGIN(obj)                                                \
   (G_TYPE_CHECK_INSTANCE_CAST((obj), flutter_pcm_plugin_get_type(),            \
@@ -16,6 +17,12 @@ struct _FlutterPcmPlugin {
 
   FlMethodChannel *channel;
   flutter_pcm::PcmPlayer *pcm_player;
+
+  // Active while prevent_sleep is set and the set-up player plays. Updated
+  // whenever that can change: the player's state is the truth, since a
+  // reported pause can arrive after a newer setPlaying(true).
+  SleepInhibitor *sleep_inhibitor;
+  gboolean prevent_sleep;
 };
 
 G_DEFINE_TYPE(FlutterPcmPlugin, flutter_pcm_plugin, g_object_get_type())
@@ -42,12 +49,22 @@ struct VolumeNotification {
   ~VolumeNotification() { g_object_unref(channel); }
 };
 
+// Holds a ref on the plugin, which updates its sleep inhibitor
 struct PlayingNotification {
-  FlMethodChannel *channel;
+  FlutterPcmPlugin *plugin;
   bool playing;
 
-  ~PlayingNotification() { g_object_unref(channel); }
+  ~PlayingNotification() { g_object_unref(plugin); }
 };
+
+void update_sleep_inhibitor(FlutterPcmPlugin *plugin) {
+  if (plugin->sleep_inhibitor) {
+    sleep_inhibitor_set_active(plugin->sleep_inhibitor,
+                               plugin->prevent_sleep && plugin->pcm_player &&
+                                   plugin->pcm_player->is_set_up() &&
+                                   plugin->pcm_player->is_playing());
+  }
+}
 
 void sample_response_cb(GObject *object, GAsyncResult *result,
                         gpointer user_data) {
@@ -97,9 +114,14 @@ gboolean send_volume_notification(gpointer user_data) {
 gboolean send_playing_notification(gpointer user_data) {
   std::unique_ptr<PlayingNotification> notification(
       static_cast<PlayingNotification *>(user_data));
+  FlutterPcmPlugin *plugin = notification->plugin;
+  if (!plugin->channel) {
+    return G_SOURCE_REMOVE;
+  }
+  update_sleep_inhibitor(plugin);
   g_autoptr(FlValue) args = fl_value_new_bool(notification->playing);
-  fl_method_channel_invoke_method(notification->channel, "onPlayingChanged",
-                                  args, nullptr, nullptr, nullptr);
+  fl_method_channel_invoke_method(plugin->channel, "onPlayingChanged", args,
+                                  nullptr, nullptr, nullptr);
   return G_SOURCE_REMOVE;
 }
 
@@ -117,9 +139,9 @@ void call_volume_callback(FlMethodChannel *channel, float volume) {
                   nullptr);
 }
 
-void call_playing_callback(FlMethodChannel *channel, bool playing) {
+void call_playing_callback(FlutterPcmPlugin *plugin, bool playing) {
   auto notification = new PlayingNotification{
-      FL_METHOD_CHANNEL(g_object_ref(channel)), playing};
+      FLUTTER_PCM_PLUGIN(g_object_ref(plugin)), playing};
   g_idle_add_full(G_PRIORITY_DEFAULT, send_playing_notification, notification,
                   nullptr);
 }
@@ -162,11 +184,14 @@ static void flutter_pcm_plugin_handle_method_call(FlutterPcmPlugin *self,
 
   if (strcmp(method, "setup") == 0) {
     response = setup(self);
+    // Playing may have been asked for before
+    update_sleep_inhibitor(self);
   } else if (strcmp(method, "setPlaying") == 0) {
     if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
       self->pcm_player->set_play_state(fl_value_get_bool(args)
                                            ? flutter_pcm::PcmPlayer::kPlaying
                                            : flutter_pcm::PcmPlayer::kPaused);
+      update_sleep_inhibitor(self);
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
     } else {
       response = bad_arguments(method);
@@ -174,6 +199,14 @@ static void flutter_pcm_plugin_handle_method_call(FlutterPcmPlugin *self,
   } else if (strcmp(method, "setVolume") == 0) {
     if (fl_value_get_type(args) == FL_VALUE_TYPE_FLOAT) {
       self->pcm_player->set_volume((float)fl_value_get_float(args));
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    } else {
+      response = bad_arguments(method);
+    }
+  } else if (strcmp(method, "setPreventSleep") == 0) {
+    if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      self->prevent_sleep = fl_value_get_bool(args);
+      update_sleep_inhibitor(self);
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
     } else {
       response = bad_arguments(method);
@@ -196,6 +229,7 @@ static void flutter_pcm_plugin_dispose(GObject *object) {
   delete self->pcm_player;
   self->pcm_player = nullptr;
   g_clear_object(&self->channel);
+  g_clear_object(&self->sleep_inhibitor);
 
   G_OBJECT_CLASS(flutter_pcm_plugin_parent_class)->dispose(object);
 }
@@ -229,12 +263,14 @@ void flutter_pcm_plugin_register_with_registrar(FlPluginRegistrar *registrar) {
     app_name = "flutter_pcm";
   }
 
+  plugin->sleep_inhibitor = sleep_inhibitor_new(app_name);
+
   FlMethodChannel *channel = plugin->channel;
   plugin->pcm_player = new flutter_pcm::PcmPlayer(
       app_name,
       [plugin](uint32_t n) { call_sample_callback(plugin, n); },
       [channel](float v) { call_volume_callback(channel, v); },
-      [channel](bool p) { call_playing_callback(channel, p); });
+      [plugin](bool p) { call_playing_callback(plugin, p); });
 
   g_object_unref(plugin);
 }

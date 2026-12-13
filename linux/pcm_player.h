@@ -55,6 +55,8 @@ public:
   void OnSamples(SampleVectorPtr samples);
 
   void set_play_state(PlayState s);
+  // False once a failure has paused playback, before that is reported
+  bool is_playing() const { return play_state_ == kPlaying; }
   void set_volume(float v);
   float get_volume() { return volume_; }
 

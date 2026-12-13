@@ -54,6 +54,8 @@ final class PcmPlayer {
     }
 
     var isSetUp: Bool { queue != nil }
+    // Not while waiting for setup or the end of an interruption
+    var isPlaying: Bool { playState == .playing }
 
     var volume: Float {
         get { gain }
