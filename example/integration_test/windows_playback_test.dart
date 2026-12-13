@@ -245,7 +245,7 @@ void main() {
     await setAudioServiceRunning(false);
     try {
       await Future.delayed(const Duration(milliseconds: 500));
-      expect(playingChanges, [false]);
+      expect(playingChanges, [PlayingState.paused]);
       final failedFrames = source.framesRequested;
       await Future.delayed(const Duration(milliseconds: 500));
       expect(source.framesRequested, failedFrames);
@@ -253,7 +253,7 @@ void main() {
       // Playing while the service is stopped is refused and reported
       await FlutterPcm.setPlaying(true);
       await Future.delayed(const Duration(milliseconds: 300));
-      expect(playingChanges, [false, false]);
+      expect(playingChanges, [PlayingState.paused, PlayingState.paused]);
       expect(source.framesRequested, failedFrames);
 
       // A volume set meanwhile is kept
@@ -273,7 +273,7 @@ void main() {
     // applies the volume set meanwhile, without reporting either back
     await FlutterPcm.setPlaying(true);
     await playback.expectNormalRate();
-    expect(playingChanges, [false, false]);
+    expect(playingChanges, [PlayingState.paused, PlayingState.paused]);
     expect(await sessionActive(), isTrue);
     expect(await sessionVolume(), closeTo(0.6, 0.001));
     expect(await FlutterPcm.getVolume(), closeTo(0.6, 0.001));

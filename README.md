@@ -42,7 +42,7 @@ Float32List nextSamples(int maxFrames) {
 Future<void> start() async {
   format = await FlutterPcm.setup(
     nextSamples,
-    playingCallback: (playing) => print('playing: $playing'),
+    playingCallback: (state) => print('playing: $state'),
   );
   await FlutterPcm.setPlaying(true);
 }
@@ -63,8 +63,10 @@ Future<void> start() async {
   launch.
 - The `playingCallback` reports when the system pauses or resumes playback
   on its own (device failure, audio focus, interruptions, unplugged
-  headphones) and when it refuses `setPlaying(true)`. After a device
-  failure, the next `setPlaying(true)` opens the current default device.
+  headphones) and when it refuses `setPlaying(true)`. On Android and iOS
+  it tells an interruption that will resume by itself (a phone call) from
+  a pause that lasts until the app plays again. After a device failure,
+  the next `setPlaying(true)` opens the current default device.
 
 The API docs in `lib/flutter_pcm.dart` give the details per platform.
 

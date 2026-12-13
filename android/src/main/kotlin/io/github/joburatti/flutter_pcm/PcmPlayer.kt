@@ -26,7 +26,8 @@ data class AudioFormat(val frequency: Int, val channels: Int)
 // Asks Dart for up to maxFrames frames. The reply must be passed to
 // PcmPlayer.onSamples on the main thread.
 typealias SampleCallback = (maxFrames: Int) -> Unit
-typealias PlayingCallback = (playing: Boolean) -> Unit
+enum class PlayingChange { PLAYING, PAUSED, INTERRUPTED }
+typealias PlayingCallback = (change: PlayingChange) -> Unit
 
 // Threads:
 // - the main thread calls every public method and receives the audio focus
@@ -202,7 +203,7 @@ class PcmPlayer(
                     startPlayback()
                 } else {
                     setPlayState(PlayState.PAUSED)
-                    playingCallback(false)
+                    playingCallback(PlayingChange.PAUSED)
                 }
             }
         } else {
@@ -253,19 +254,18 @@ class PcmPlayer(
             return
         }
         pausePlayback(PlayState.PENDING)
-        playingCallback(false)
+        playingCallback(PlayingChange.INTERRUPTED)
     }
 
-    // Pauses until the app plays again, also when only a resume was pending
+    // Pauses until the app plays again, also when only a resume was pending:
+    // the app was told that playback would resume, so that is reported too.
+    // After setup, PENDING only means waiting for a transient loss to end.
     private fun stopBySystem() {
         abandonFocus()
         unregisterNoisyReceiver()
-        val wasPlaying = isPlaying
         if (playState != PlayState.PAUSED) {
             pausePlayback(PlayState.PAUSED)
-        }
-        if (wasPlaying) {
-            playingCallback(false)
+            playingCallback(PlayingChange.PAUSED)
         }
     }
 
@@ -289,7 +289,7 @@ class PcmPlayer(
                 }
                 if (playState == PlayState.PENDING) {
                     startPlayback()
-                    playingCallback(true)
+                    playingCallback(PlayingChange.PLAYING)
                 }
             }
         }

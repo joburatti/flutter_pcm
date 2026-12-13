@@ -19,8 +19,12 @@ class FlutterPcmPlugin : FlutterPlugin, MethodCallHandler {
         val newChannel = MethodChannel(binding.binaryMessenger, "flutter_pcm")
         newChannel.setMethodCallHandler(this)
         channel = newChannel
-        player = PcmPlayer(binding.applicationContext, ::callSampleCallback) { playing ->
-            channel?.invokeMethod("onPlayingChanged", playing)
+        player = PcmPlayer(binding.applicationContext, ::callSampleCallback) { change ->
+            when (change) {
+                PlayingChange.PLAYING -> channel?.invokeMethod("onPlayingChanged", true)
+                PlayingChange.PAUSED -> channel?.invokeMethod("onPlayingChanged", false)
+                PlayingChange.INTERRUPTED -> channel?.invokeMethod("onInterrupted", null)
+            }
         }
     }
 

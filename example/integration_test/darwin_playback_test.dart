@@ -66,52 +66,60 @@ Future<void> expectSessionNotificationsHandled(Playback playback) async {
     await expectPulling();
   }
 
+  const playing = PlayingState.playing;
+  const paused = PlayingState.paused;
+  const interrupted = PlayingState.interrupted;
+
   // An interruption (like a phone call) pauses, and its end resumes when the
   // system says playback should. Both are reported.
   await post('interruptionBegan');
-  expect(playingChanges, [false]);
+  expect(playingChanges, [interrupted]);
   await playback.expectNoPulling();
   await post('interruptionEnded', true);
-  expect(playingChanges, [false, true]);
+  expect(playingChanges, [interrupted, playing]);
   await expectPulling();
 
   // When the system says playback shouldn't resume, it stays paused until
   // the app plays again
   await post('interruptionBegan');
   await post('interruptionEnded', false);
-  expect(playingChanges, [false, true, false]);
+  expect(playingChanges, [interrupted, playing, interrupted, paused]);
   await playback.expectNoPulling();
   await play();
 
-  // Pausing during an interruption cancels the resume
+  // Pausing during an interruption cancels the resume, without a report
+  playingChanges.clear();
   await post('interruptionBegan');
   await FlutterPcm.setPlaying(false);
   await post('interruptionEnded', true);
-  expect(playingChanges, [false, true, false, false]);
+  expect(playingChanges, [interrupted]);
   await playback.expectNoPulling();
   await play();
 
   // Unplugging headphones pauses until the app plays again
+  playingChanges.clear();
   await post('oldDeviceUnavailable');
-  expect(playingChanges, [false, true, false, false, false]);
+  expect(playingChanges, [paused]);
   await playback.expectNoPulling();
   await play();
 
-  // Also during an interruption: the resume is cancelled, and only the
-  // interruption is reported
+  // Also during an interruption: the resume is cancelled, and the pause is
+  // reported after the interruption
+  playingChanges.clear();
   await post('interruptionBegan');
   await post('oldDeviceUnavailable');
   await post('interruptionEnded', true);
-  expect(playingChanges, [false, true, false, false, false, false]);
+  expect(playingChanges, [interrupted, paused]);
   await playback.expectNoPulling();
   await play();
 
   // A media services reset pauses and drops the audio unit. Playing again
   // builds a new one, which plays at the normal rate.
+  playingChanges.clear();
   await post('mediaServicesReset');
-  expect(playingChanges, [false, true, false, false, false, false, false]);
+  expect(playingChanges, [paused]);
   await playback.expectNoPulling();
   await FlutterPcm.setPlaying(true);
   await playback.expectNormalRate();
-  expect(playingChanges, [false, true, false, false, false, false, false]);
+  expect(playingChanges, [paused]);
 }

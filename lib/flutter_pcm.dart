@@ -40,8 +40,28 @@ typedef SampleCallback = Float32List Function(int maxFrames);
 /// (Windows and Linux only). See [FlutterPcm.setVolume] for the scale.
 typedef VolumeCallback = void Function(double volume);
 
+/// What the system did to playback, as reported to [PlayingCallback].
+enum PlayingState {
+  /// Playback resumed after an interruption.
+  playing,
+
+  /// Playback paused, until the app calls `setPlaying(true)`.
+  paused,
+
+  /// Playback paused for an interruption, such as a phone call, and resumes
+  /// by itself when it ends (reported as [playing]). If it ends without
+  /// resuming, or playback is stopped meanwhile by something that pauses
+  /// for good, [paused] follows. A `setPlaying(false)` meanwhile cancels the
+  /// resume without a report. Only on Android and iOS.
+  ///
+  /// iOS doesn't promise to report the end of every interruption, so an app
+  /// that keeps something up while interrupted shouldn't wait forever.
+  /// `setPlaying(true)` tries to play again at any time.
+  interrupted,
+}
+
 /// Reports playback that the system paused or resumed on its own, and a
-/// [FlutterPcm.setPlaying] call that was refused.
+/// [FlutterPcm.setPlaying] call that was refused (as [PlayingState.paused]).
 ///
 /// Playback pauses when the audio device or server fails, for example when
 /// the output device is unplugged or disabled on Windows, the sound server
@@ -51,13 +71,18 @@ typedef VolumeCallback = void Function(double volume);
 /// can keep producing that format. On macOS playback doesn't pause when the
 /// output device goes away: it follows the default device.
 ///
-/// On Android, playback also pauses when audio focus is lost (for example to
-/// a phone call or another app) and when headphones are unplugged. On iOS it
-/// pauses for interruptions (a phone call, another app taking the audio
-/// session), when headphones are unplugged, and when the media services are
-/// reset. After a transient focus loss on Android, or an interruption on
-/// iOS, playback resumes by itself when the system allows it.
-typedef PlayingCallback = void Function(bool playing);
+/// On Android, playback also pauses when audio focus is lost and when
+/// headphones are unplugged. A transient focus loss (for example to a phone
+/// call) is an interruption; a permanent one (another app playing) pauses.
+/// On iOS, playback is interrupted when the system or another app takes the
+/// audio session (a phone call, an alarm), and pauses when headphones are
+/// unplugged or the media services are reset. An interruption resumes when
+/// the system allows it.
+///
+/// An app that keeps playing in the background (for example with a
+/// foreground service on Android) can keep it up during an interruption,
+/// since playback will resume, and let it go on a pause.
+typedef PlayingCallback = void Function(PlayingState state);
 
 class FlutterPcm {
   static final _methodChannel = _createChannel();
@@ -140,9 +165,11 @@ class FlutterPcm {
           _volumeCallback!(call.arguments);
         }
       case "onPlayingChanged":
-        if (_playingCallback != null) {
-          _playingCallback!(call.arguments);
-        }
+        _playingCallback?.call(
+          call.arguments as bool ? PlayingState.playing : PlayingState.paused,
+        );
+      case "onInterrupted":
+        _playingCallback?.call(PlayingState.interrupted);
       default:
         throw MissingPluginException();
     }
