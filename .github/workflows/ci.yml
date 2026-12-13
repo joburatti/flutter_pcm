@@ -28,7 +28,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang-19 cmake ninja-build pkg-config libgtk-3-dev libpulse-dev \
             pipewire pipewire-pulse wireplumber pulseaudio-utils \
-            dbus-user-session xvfb
+            dbus-user-session polkitd xvfb
           # Flutter builds with plain clang++. The default clang 18 can't use
           # std::expected from the installed libstdc++ 14.
           mkdir -p "$RUNNER_TEMP/clang"
@@ -96,6 +96,20 @@ jobs:
           pactl list short sinks
           pactl list short sinks | grep -q 'ci-sink.*6ch'
 
+      # There is no desktop portal here, so prevent_sleep_test falls back to
+      # logind, whose sleep inhibitor needs an admin outside a login session
+      - name: Allow sleep inhibitors
+        run: |
+          sudo mkdir -p /etc/polkit-1/rules.d
+          sudo tee /etc/polkit-1/rules.d/50-ci-inhibit.rules >/dev/null <<EOF
+          polkit.addRule(function (action, subject) {
+            if (action.id == "org.freedesktop.login1.inhibit-block-sleep" &&
+                subject.user == "$USER") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+
       - name: Integration test
         working-directory: example
         # One file per command: on desktop, flutter test can't launch the
@@ -103,6 +117,7 @@ jobs:
         run: |
           xvfb-run -a flutter test integration_test/linux_playback_test.dart -d linux
           xvfb-run -a flutter test integration_test/play_before_setup_test.dart -d linux
+          xvfb-run -a flutter test integration_test/prevent_sleep_test.dart -d linux
 
       - name: PipeWire logs
         if: failure()
@@ -190,6 +205,8 @@ jobs:
           flutter test integration_test/windows_playback_test.dart -d windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test integration_test/play_before_setup_test.dart -d windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test integration_test/prevent_sleep_test.dart -d windows
 
   # The example has no macos/ or ios/ runner checked in; generate them. The
   # test's native hooks are in the test_hooks plugin, which they register.
@@ -221,6 +238,7 @@ jobs:
         run: |
           flutter test integration_test/darwin_playback_test.dart -d macos
           flutter test integration_test/play_before_setup_test.dart -d macos
+          flutter test integration_test/prevent_sleep_test.dart -d macos
 
       - name: Build iOS
         working-directory: example

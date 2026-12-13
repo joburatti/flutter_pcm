@@ -75,6 +75,10 @@ class FlutterPcmPlugin : FlutterPlugin, MethodCallHandler {
 
             "getVolume" -> result.success(player.getVolume().toDouble())
 
+            // A phone keeps playing with the screen off. Staying alive in the
+            // background is up to the app (a media foreground service).
+            "setPreventSleep" -> result.success(null)
+
             else -> result.notImplemented()
         }
     }
