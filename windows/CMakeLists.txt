@@ -22,6 +22,8 @@ list(APPEND PLUGIN_SOURCES
   "flutter_pcm_plugin.h"
   "pcm_player.cpp"
   "pcm_player.h"
+  "sleep_inhibitor.cpp"
+  "sleep_inhibitor.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment

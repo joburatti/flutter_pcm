@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pcm_player.h"
+#include "sleep_inhibitor.h"
 
 #include <flutter/method_channel.h>
 #include <flutter/plugin_registrar_windows.h>
@@ -46,6 +47,12 @@ private:
   void ProcessMethodInvocations();
 
   PcmPlayer pcm_player_;
+
+  // Platform thread only. Active while prevent_sleep_ is set and the set-up
+  // player plays; updated whenever that can change.
+  SleepInhibitor sleep_inhibitor_;
+  bool prevent_sleep_ = false;
+  void UpdateSleepInhibitor();
 
   // Replies hold a weak_ptr to it, since they can arrive after the plugin is
   // destroyed

@@ -9,6 +9,7 @@ import Foundation
 public class FlutterPcmPlugin: NSObject, FlutterPlugin {
     private let channel: FlutterMethodChannel
     private let player: PcmPlayer
+    private let sleepPreventer: SleepPreventer
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = FlutterPcmPlugin(registrar: registrar)
@@ -26,6 +27,8 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
             binaryMessenger: messenger
         )
         self.channel = channel
+        let sleepPreventer = SleepPreventer()
+        self.sleepPreventer = sleepPreventer
         // The player calls these on the main thread
         player = PcmPlayer(
             sampleCallback: { maxFrames, completion in
@@ -36,6 +39,7 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
                 }
             },
             playingCallback: { change in
+                sleepPreventer.playing = change == .playing
                 switch change {
                 case .playing:
                     channel.invokeMethod("onPlayingChanged", arguments: true)
@@ -51,6 +55,7 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
 
     public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
         player.release()
+        sleepPreventer.playing = false
     }
 
     public func handle(
@@ -76,6 +81,7 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
                     "channels": format.channels,
                 ])
                 player.startIfPending()
+                sleepPreventer.playing = player.isPlaying
             } catch {
                 result(
                     FlutterError(
@@ -100,6 +106,13 @@ public class FlutterPcmPlugin: NSObject, FlutterPlugin {
             // arrives after setPlaying completes
             result(nil)
             player.setPlaying(playing)
+            // Not before setup
+            sleepPreventer.playing = player.isPlaying
+        case "setPreventSleep":
+            if let prevent = call.arguments as? Bool {
+                sleepPreventer.enabled = prevent
+            }
+            result(nil)
         case "setVolume":
             if let volume = call.arguments as? Double {
                 player.volume = Float(volume)
