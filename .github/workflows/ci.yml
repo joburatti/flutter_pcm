@@ -179,6 +179,12 @@ jobs:
           Get-Service Audiosrv, AudioEndpointBuilder
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
 
+      # The runner image has no unzip, which flutter-action needs to unpack
+      # Flutter when it isn't cached yet
+      # (https://github.com/subosito/flutter-action/issues/408)
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
