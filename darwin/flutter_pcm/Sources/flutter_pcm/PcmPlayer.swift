@@ -6,7 +6,8 @@ import AudioToolbox
 typealias SampleCallback = (
     _ maxFrames: Int, _ completion: @escaping (Data?) -> Void
 ) -> Void
-typealias PlayingCallback = (_ playing: Bool) -> Void
+enum PlayingChange { case playing, paused, interrupted }
+typealias PlayingCallback = (_ change: PlayingChange) -> Void
 
 // The render callback runs on a real-time thread and asks for a few hundred
 // frames at a time, too often and too urgently to call Dart each time. So it
@@ -123,7 +124,7 @@ final class PcmPlayer {
     func setPlaying(_ play: Bool) {
         if play {
             if !start() {
-                playingCallback(false)
+                playingCallback(.paused)
             }
         } else {
             stop()
@@ -359,9 +360,23 @@ final class PcmPlayer {
             switch type {
             case .began:
                 // The system has already stopped the unit
-                if playState == .playing {
+                guard playState == .playing else {
+                    return
+                }
+                // iOS 15 tells a suspended app about an interruption once it
+                // runs again, and no end follows: that is a pause
+                let rawReason =
+                    notification.userInfo?[AVAudioSessionInterruptionReasonKey]
+                    as? UInt
+                if let rawReason,
+                    AVAudioSession.InterruptionReason(rawValue: rawReason)
+                        == .appWasSuspended
+                {
+                    stop()
+                    playingCallback(.paused)
+                } else {
                     stop(into: .pending)
-                    playingCallback(false)
+                    playingCallback(.interrupted)
                 }
             case .ended:
                 guard playState == .pending else {
@@ -373,10 +388,15 @@ final class PcmPlayer {
                 let options = AVAudioSession.InterruptionOptions(
                     rawValue: rawOptions
                 )
+                // The app was told playback would resume, so a pause is
+                // reported too
                 if !options.contains(.shouldResume) {
                     playState = .paused
+                    playingCallback(.paused)
                 } else if start() {
-                    playingCallback(true)
+                    playingCallback(.playing)
+                } else {
+                    playingCallback(.paused)
                 }
             @unknown default:
                 break
@@ -393,23 +413,24 @@ final class PcmPlayer {
             else {
                 return
             }
-            let wasPlaying = playState == .playing
-            // Also cancels resuming after an interruption
+            // Also cancels resuming after an interruption, which is reported
+            // too. Observed from setup on, so pending means interrupted.
+            let wasActive = playState != .paused
             stop()
-            if wasPlaying {
-                playingCallback(false)
+            if wasActive {
+                playingCallback(.paused)
             }
         }
 
         // The audio unit and the session's settings are gone. The next play
         // builds a new unit.
         private func onMediaServicesReset() {
-            let wasPlaying = playState == .playing
+            let wasActive = playState != .paused
             stop()
             audioUnit = nil
             try? AVAudioSession.sharedInstance().setCategory(.playback)
-            if wasPlaying {
-                playingCallback(false)
+            if wasActive {
+                playingCallback(.paused)
             }
         }
     #endif
