@@ -70,6 +70,8 @@ void FlutterPcmPlugin::HandleMethodCall(const FlutterCall &method_call,
       break;
     }
     if (auto setup_res = pcm_player_.Setup(); setup_res.has_value()) {
+      // Playing may have been asked for before
+      UpdateSleepInhibitor();
       auto audio_format = setup_res.value();
       result->Success(
           flutter::EncodableMap{{"frequency", audio_format.frequency},
@@ -81,9 +83,15 @@ void FlutterPcmPlugin::HandleMethodCall(const FlutterCall &method_call,
   case hash("setPlaying"): {
     auto p = std::get<bool>(*method_call.arguments());
     pcm_player_.set_play_state(p ? PcmPlayer::kPlaying : PcmPlayer::kPaused);
+    UpdateSleepInhibitor();
     result->Success(FlutterValue());
     break;
   }
+  case hash("setPreventSleep"):
+    prevent_sleep_ = std::get<bool>(*method_call.arguments());
+    UpdateSleepInhibitor();
+    result->Success(FlutterValue());
+    break;
   case hash("setVolume"): {
     auto v = std::get<double>(*method_call.arguments());
     pcm_player_.set_volume((float)v);
@@ -142,9 +150,20 @@ void FlutterPcmPlugin::ProcessMethodInvocations() {
   const std::lock_guard<std::mutex> lock(invocation_mutex_);
 
   for (auto &invocation : invocation_queue_) {
+    // A pause reported by the player, on the platform thread here
+    if (invocation.method == "onPlayingChanged") {
+      UpdateSleepInhibitor();
+    }
     channel_.InvokeMethod(invocation.method, std::move(invocation.arguments),
                           std::move(invocation.result));
   }
   invocation_queue_.clear();
+}
+
+// The player's state is the truth: a queued pause report can be processed
+// after a newer setPlaying(true)
+void FlutterPcmPlugin::UpdateSleepInhibitor() {
+  sleep_inhibitor_.SetActive(prevent_sleep_ && pcm_player_.is_set_up() &&
+                             pcm_player_.is_playing());
 }
 } // namespace flutter_pcm

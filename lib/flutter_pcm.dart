@@ -145,6 +145,29 @@ class FlutterPcm {
     return await _methodChannel.invokeMethod<double>("getVolume") ?? 1;
   }
 
+  /// Keeps the computer from going to sleep by itself while playing, on
+  /// Windows, macOS and Linux. The display still turns off and the
+  /// screensaver still starts, and the user can still put the computer to
+  /// sleep. Off by default.
+  ///
+  /// It applies from a `setPlaying(true)` until a `setPlaying(false)`, or a
+  /// pause reported to the playing callback. It can be called before
+  /// [setup].
+  ///
+  /// - Windows: a system power request, listed by `powercfg /requests`.
+  /// - macOS: an activity that disables idle system sleep, listed by
+  ///   `pmset -g assertions`.
+  /// - Linux: a suspend inhibitor from the desktop, through the XDG desktop
+  ///   portal, or else a sleep inhibitor from systemd-logind. That one also
+  ///   holds off the user's own suspend: logind asks for an admin password
+  ///   to override it. Failures are only logged.
+  ///
+  /// On Android and iOS it does nothing: a phone keeps playing with the
+  /// screen off, as long as the app is allowed to run in the background.
+  static Future<void> setPreventSleep(bool prevent) {
+    return _methodChannel.invokeMethod<void>("setPreventSleep", prevent);
+  }
+
   /// Starts or pauses playback.
   ///
   /// Pausing keeps the audio that hasn't been played yet, including a block

@@ -67,6 +67,9 @@ Future<void> start() async {
   it tells an interruption that will resume by itself (a phone call) from
   a pause that lasts until the app plays again. After a device failure,
   the next `setPlaying(true)` opens the current default device.
+- `setPreventSleep(true)` keeps the computer from going to sleep by itself
+  while playing, on Windows, macOS and Linux. The display still turns off
+  and the screensaver still starts.
 
 The API docs in `lib/flutter_pcm.dart` give the details per platform.
 

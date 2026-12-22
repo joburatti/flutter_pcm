@@ -30,6 +30,7 @@ cd example && flutter build apk --debug
 cd example && ../.github/scripts/android_test.sh integration_test/android_playback_test.dart   # google_apis emulator (adb root)
 cd example && flutter test integration_test/darwin_playback_test.dart -d macos   # Darwin hosts only
 cd example && flutter test integration_test/play_before_setup_test.dart -d linux # any platform
+cd example && flutter test integration_test/prevent_sleep_test.dart -d linux     # desktop; Windows needs admin
 ```
 
 ## Integration tests
@@ -70,6 +71,7 @@ The public API is the static class `FlutterPcm` (`lib/flutter_pcm.dart`) over `M
 - `onPlayingChanged(bool)`: the system paused or resumed on its own, or refused `setPlaying(true)`. Windows, Linux and Android send it when the device or server fails; Android also for a permanent focus loss and unplugged headphones; iOS for unplugged headphones and media services resets. macOS doesn't pause: the default output unit follows device changes.
 - `onInterrupted()` (Android and iOS): paused by an interruption that resumes by itself, a transient focus loss or an audio session interruption. Its end sends `onPlayingChanged(true)`. If anything but `setPlaying(false)` ends the wait without resuming (a permanent loss, unplugged headphones, an interruption that ends without `shouldResume`, a failed restart), `onPlayingChanged(false)` follows, since apps keep background services up while interrupted. iOS doesn't promise an interruption's end (the public docs say so); an interruption that iOS 15 reports with reason `appWasSuspended` never ends, so it's a pause. Dart maps both messages to `PlayingState`.
 - **After a device failure the audio thread survives**, paused. The next `setPlaying(true)` reopens the current default device with the format `setup` reported (the system converts), since Dart keeps producing that format, and applies the current volume. If that fails, it pauses and reports again.
+- `setPreventSleep(bool)` (desktop; Android and iOS accept it and do nothing): while set, from `setPlaying(true)` until `setPlaying(false)` or `onPlayingChanged(false)`, hold the system's "don't sleep when idle" (never "keep the display on", which would block the screensaver). Each plugin tracks that playing state itself, on the platform thread, since the players only report pauses. The reason shown to the system is "Playing audio"; `prevent_sleep_test.dart` looks for it.
 - Native → Dart calls are made on the platform (main) thread.
 - Buffers hold about 100 ms and are refilled when about half is free.
 
@@ -83,6 +85,9 @@ Known gaps: there is no `teardown` in the Dart API, so native players live until
 - `ISimpleAudioVolume` is an amplitude gain (measured through WASAPI loopback: 0.5 gives −6.02 dB, 0.1 gives −20 dB).
 
 ## Linux (`linux/`)
+
+- Sleep is inhibited through the XDG desktop portal's `Inhibit` (flag 4, suspend), else systemd-logind's `Inhibit("sleep", …, "block")`. logind has no inhibitor for idle sleep alone: its sleep block also refuses the user's suspend without an admin password, and the public docs say so. Outside a login session (CI), polkit refuses a sleep block unless a rule allows it.
+- **Close a portal request only after its `Response` signal**, and keep the session bus connection open: the portal drops a caller's requests when its connection closes or when they are closed early, while GNOME's backend still creates the inhibitor, which then leaks until the backend restarts. There is deliberately no timeout: a portal that never answers only leaves sleep unprevented, while giving up on a request would leak whatever it creates later. Portals before 0.9 (2017), which ignore `handle_token`, aren't supported. libportal was considered and doesn't help: it does the same token and `Response` handling, closes on cancel before the `Response`, and has no logind fallback.
 
 - PulseAudio's volume scale is cubic, so convert with `pa_sw_volume_from_linear`/`pa_sw_volume_to_linear` (the mixer shows 0.5 as 79%).
 - Removing a sink isn't a failure: the server moves the stream.
